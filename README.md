@@ -33,6 +33,7 @@ Requires Python 3.8+.
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
 | `tt rm [N]` | delete the Nth newest task (default: latest). asks first, `-y` skips |
+| `tt watch [--goal 25m]` | keep a big elapsed time and a progress bar on screen (refreshed every second, `Ctrl-C` quits). bar is full at `--goal` (default 60m), turns yellow at 80% and red when over |
 | `tt edit` | open the log in `$EDITOR` |
 | `tt -h` | help (`tt -h jp` for Japanese) |
 

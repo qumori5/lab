@@ -8,18 +8,22 @@
   tt stats [words]      count and total time per day / week / month / name
   tt rm [N]             delete the Nth newest task (default 1), asks first
   tt edit               open the log in $EDITOR
+  tt watch [--goal 25m] big elapsed time + progress bar, stays on screen
   tt -h                 help (Japanese)
 """
 import argparse
 import os
+import re
+import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 
 FILE = ""  # set by configure()
 WARN_HOURS = 3.0
 FMT = "%Y-%m-%dT%H:%M:%S"
-COMMANDS = {"on", "start", "off", "end", "stop", "status", "ls", "stats", "rm", "edit"}
+COMMANDS = {"on", "start", "off", "end", "stop", "status", "ls", "stats", "rm", "edit", "watch"}
 
 
 # ---- helpers -------------------------------------------------------------
@@ -307,6 +311,108 @@ def cmd_edit(a):
         open(FILE, "a").close()
     subprocess.call([os.environ.get("EDITOR", "vi"), FILE])
 
+# ---- watch: big clock + progress bar --------------------------------------
+
+DIGITS = {
+    "0": ("███", "█ █", "█ █", "█ █", "███"),
+    "1": (" █ ", "██ ", " █ ", " █ ", "███"),
+    "2": ("███", "  █", "███", "█  ", "███"),
+    "3": ("███", "  █", "███", "  █", "███"),
+    "4": ("█ █", "█ █", "███", "  █", "  █"),
+    "5": ("███", "█  ", "███", "  █", "███"),
+    "6": ("███", "█  ", "███", "█ █", "███"),
+    "7": ("███", "  █", "  █", "  █", "  █"),
+    "8": ("███", "█ █", "███", "█ █", "███"),
+    "9": ("███", "█ █", "███", "  █", "███"),
+    ":": (" ", "█", " ", "█", " "),
+}
+
+
+def parse_goal(s):
+    """25m, 1h, 1h30m, or bare minutes (90)."""
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m?)?", s.strip().lower())
+    if not s.strip() or not m or not (m.group(1) or m.group(2)):
+        die(f"bad goal: {s}  (25m | 1h | 1h30m)")
+    mins = int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
+    if mins <= 0:
+        die(f"bad goal: {s}  (must be > 0)")
+    return timedelta(minutes=mins)
+
+
+def clock(td):
+    secs = max(int(td.total_seconds()), 0)
+    h, rest = divmod(secs, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}"
+
+
+def big(text, scale):
+    """Render text with DIGITS; scale 2 doubles the width."""
+    rows = ["", "", "", "", ""]
+    for ch in text:
+        for i, part in enumerate(DIGITS[ch]):
+            rows[i] += "".join(c * scale for c in part) + " " * scale
+    return [r.rstrip() for r in rows]
+
+
+def watch_frame(r, ref, goal, cols, color=False):
+    """Lines of one screen. r is the running row or None."""
+    def paint(txt, code):
+        return f"\033[{code}m{txt}\033[0m" if color and txt else txt
+
+    if not r:
+        return ["", "--   idle", "", "start with: tt <text>"]
+    el = ref - r[0]
+    ratio = el / goal
+    scale = 2 if cols >= 50 else 1
+    code = "31" if ratio >= 1 else "33" if ratio >= 0.8 else "32"
+    out = [f"on   {hhmm(r[0])}-  {r[2]}", ""]
+    out += [paint(x, code) for x in big(clock(el), scale)]
+    out.append("")
+    width = max(10, min(cols - 12, 60))
+    filled = min(width, int(width * ratio))
+    bar = "█" * filled + "░" * (width - filled)
+    pct = f"{int(ratio * 100)}%"
+    out.append(f"{paint(bar, code)}  {pct}")
+    left = goal - el
+    if left.total_seconds() >= 0:
+        out.append(f"goal {dur(goal)}  left {clock(left)}")
+    else:
+        out.append(paint(f"goal {dur(goal)}  over +{clock(-left)}", code))
+    return out
+
+
+def center(lines, cols):
+    """Center each line by its visible width (ANSI codes ignored)."""
+    res = []
+    for ln in lines:
+        vis = len(re.sub(r"\033\[[0-9;]*m", "", ln))
+        res.append(" " * max((cols - vis) // 2, 0) + ln)
+    return res
+
+
+def cmd_watch(a):
+    goal = parse_goal(a.goal)
+    if not sys.stdout.isatty():  # piped / tests: one frame, no screen control
+        r = running(load())
+        print("\n".join(watch_frame(r, now(), goal, 80)))
+        return
+    out = sys.stdout
+    out.write("\033[?1049h\033[?25l")  # alt screen, hide cursor
+    try:
+        while True:
+            cols, rows = shutil.get_terminal_size((80, 24))
+            lines = center(watch_frame(running(load()), now(), goal, cols, True), cols)
+            top = max((rows - len(lines)) // 2, 0)
+            out.write("\033[H\033[2J" + "\n" * top + "\n".join(lines) + "\n")
+            out.flush()
+            time.sleep(1 - (time.time() % 1))  # tick on the second
+    except KeyboardInterrupt:
+        pass
+    finally:
+        out.write("\033[?25h\033[?1049l")
+        out.flush()
+
 
 HELP = """tt - minimal work log
 
@@ -318,6 +424,7 @@ usage:
   tt ls [words]         list / search, summary of all matches
   tt stats [words]      count and total time
   tt rm [N]             delete the Nth newest task (default 1), asks first
+  tt watch [--goal 25m] keep a big elapsed time + progress bar on screen (Ctrl-C quits)
   tt -h                 this help
   tt -h jp              help in Japanese
 
@@ -358,6 +465,7 @@ HELP_JP = """tt - ターミナル用の作業ログ
   tt ls [語]            一覧・検索 (最終行は一致した全件の合計)
   tt stats [語]         件数と合計時間の集計
   tt rm [N]             新しい方から N 番目を削除 (省略時は最新、確認あり)
+  tt watch [--goal 25m] 経過時間とプログレスバーを大きく出し続ける (Ctrl-C で終了)
   tt -h                 英語のヘルプ
   tt -h jp              このヘルプ
 
@@ -434,6 +542,11 @@ def build():
     s.add_argument("n", nargs="?", type=int, default=1)
     s.add_argument("-y", "--yes", action="store_true", help="do not ask")
     s.set_defaults(fn=cmd_rm)
+
+    s = sub.add_parser("watch", help="big elapsed time + progress bar, refreshed every second")
+    s.add_argument("--goal", default="60m", metavar="TIME",
+                   help="bar is full at this length: 25m | 1h30m (default 60m)")
+    s.set_defaults(fn=cmd_watch)
 
     s = sub.add_parser("edit", help="open the log in $EDITOR")
     s.set_defaults(fn=cmd_edit)

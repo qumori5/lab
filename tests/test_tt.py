@@ -45,6 +45,21 @@ class TestTT(unittest.TestCase):
         self.assertEqual(out, "off  09:00-10:30  1h30m  a\n")
         self.run_tt("20:00", "stop", code=1)
 
+    def test_watch_frame_and_goal(self):
+        self.run_tt("09:00", "資料")
+        out, _ = self.run_tt("09:12", "watch", "--goal", "24m")
+        self.assertIn("資料", out)
+        self.assertIn("50%", out)
+        self.assertIn("left 0:12:00", out)
+        out, _ = self.run_tt("09:30", "watch", "--goal", "1h30m")
+        self.assertIn("33%", out)
+        out, _ = self.run_tt("09:30", "watch", "--goal", "25")
+        self.assertIn("over +0:05:00", out)
+        self.run_tt("09:30", "watch", "--goal", "x", code=1)
+        self.run_tt("09:30", "stop")
+        out, _ = self.run_tt("09:31", "watch")
+        self.assertIn("idle", out)
+
     def test_warn_when_long(self):
         self.run_tt("09:00", "a")
         _, err = self.run_tt("20:00")
