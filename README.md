@@ -34,6 +34,7 @@ Requires Python 3.8+.
 | `tt stats [words]` | count and total time per day / week / month / name |
 | `tt rm [N]` | delete the Nth newest task (default: latest). asks first, `-y` skips |
 | `tt edit` | open the log in `$EDITOR` |
+| `tt -h jp` | help in Japanese |
 
 `tt start <text>` is the explicit form (needed only if the text begins with a command name).
 

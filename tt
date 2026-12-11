@@ -8,6 +8,7 @@
   tt stats [words]      count and total time per day / week / month / name
   tt rm [N]             delete the Nth newest task (default 1), asks first
   tt edit               open the log in $EDITOR
+  tt -h jp              help in Japanese
 """
 import argparse
 import os
@@ -307,6 +308,45 @@ def cmd_edit(a):
     subprocess.call([os.environ.get("EDITOR", "vi"), FILE])
 
 
+HELP_JP = """tt - ターミナル用の作業ログ
+
+使い方:
+  tt <内容>             開始 (計測中のタスクは自動で終了)
+  tt stop               終了
+  tt                    今の状態
+  tt ls [語]            一覧・検索 (最終行は一致した全件の合計)
+  tt stats [語]         件数と合計時間の集計
+  tt rm [N]             新しい方から N 番目を削除 (省略時は最新、確認あり)
+  tt edit               記録ファイルを $EDITOR で開く
+  tt -h                 英語のヘルプ
+  tt -h jp              このヘルプ
+
+時刻の修正 (HH:MM または "MM-DD HH:MM"):
+  tt stop --at 17:30    止め忘れ: 17:30 で終了にする
+  tt <内容> --at 14:00  始め忘れ: 14:00 から開始にする
+
+ls のオプション:
+  -n 件数               表示件数 (既定 10)
+  -s start|dur|name     並び替え: 開始, 時間, 名前
+  -r                    逆順
+  --today               今日の分だけ
+  --since 日付          この日から (MM-DD または YYYY-MM-DD)
+  --until 日付          この日まで
+
+stats のオプション:
+  -b day|week|month|name  集計の単位 (既定 day)
+  -s key|total|count      並び替え: 日付や名前, 合計時間, 回数
+  -n, -r, --today, --since, --until は ls と同じ
+
+コマンド名で始まる内容は tt start ls のように入力する。
+
+設定ファイル ~/.ttrc (任意、端末ごと):
+  file = ~/Dropbox/codes/tt/tt.tsv   記録ファイル (既定 ~/.tt.tsv)
+  warn_hours = 3                     警告を出すまでの時間
+  環境変数 TT_FILE, TT_WARN_HOURS があれば、そちらが優先。
+"""
+
+
 # ---- main ----------------------------------------------------------------
 
 def build():
@@ -358,6 +398,9 @@ def build():
 
 def main():
     argv = sys.argv[1:]
+    if argv in (["-h", "jp"], ["--help", "jp"]):
+        print(HELP_JP, end="")
+        return
     if not argv:
         argv = ["status"]
     elif argv[0] not in COMMANDS and argv[0] not in ("-h", "--help"):
