@@ -15,10 +15,10 @@ class TestTT(unittest.TestCase):
     def tearDown(self):
         self.d.cleanup()
 
-    def run_tt(self, now, *args, code=0):
+    def run_tt(self, now, *args, code=0, stdin=""):
         env = dict(os.environ, TT_FILE=self.file, TT_NOW=f"2026-12-11T{now}:00")
         r = subprocess.run([sys.executable, TT, *args], env=env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, input=stdin)
         self.assertEqual(r.returncode, code, r.stderr)
         return r.stdout, r.stderr
 
@@ -100,6 +100,31 @@ class TestTT(unittest.TestCase):
         out, _ = self.run_tt("20:00", "stats", "-n", "1")
         self.assertEqual(len(out.splitlines()), 2)
         self.assertIn("3 groups", out)
+
+    def test_rm_asks_then_deletes_latest(self):
+        self.seed()
+        out, _ = self.run_tt("20:00", "rm", stdin="n\n")
+        self.assertIn("kept", out)
+        out, _ = self.run_tt("20:00", "ls")
+        self.assertIn("-- 4 tasks", out)
+        out, _ = self.run_tt("20:00", "rm", stdin="y\n")
+        self.assertIn("12-11", out)
+        self.assertIn("removed", out)
+        out, _ = self.run_tt("20:00", "ls")
+        self.assertIn("-- 3 tasks", out)
+
+    def test_rm_nth_with_yes_and_eof_keeps(self):
+        self.seed()
+        out, _ = self.run_tt("20:00", "rm", "3", "-y")   # 3rd newest = 12-10 09:00
+        self.assertIn("メール確認", out)
+        out, _ = self.run_tt("20:00", "ls")
+        self.assertNotIn("メール確認", out)
+        out, _ = self.run_tt("20:00", "rm")              # no input -> keep
+        self.assertIn("kept", out)
+
+    def test_rm_out_of_range(self):
+        self.seed()
+        self.run_tt("20:00", "rm", "9", "-y", code=1)
 
 
 if __name__ == "__main__":

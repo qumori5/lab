@@ -6,6 +6,7 @@
   tt                    status
   tt ls [words]         list / search, always with a summary line
   tt stats [words]      count and total time per day / week / month / name
+  tt rm [N]             delete the Nth newest task (default 1), asks first
   tt edit               open the log in $EDITOR
 """
 import argparse
@@ -17,7 +18,7 @@ from datetime import datetime, timedelta
 FILE = os.path.expanduser(os.environ.get("TT_FILE", "~/.tt.tsv"))
 WARN_HOURS = float(os.environ.get("TT_WARN_HOURS", "3"))
 FMT = "%Y-%m-%dT%H:%M:%S"
-COMMANDS = {"start", "stop", "status", "ls", "stats", "edit"}
+COMMANDS = {"start", "stop", "status", "ls", "stats", "rm", "edit"}
 
 
 # ---- helpers -------------------------------------------------------------
@@ -245,6 +246,26 @@ def cmd_stats(a):
     print(summary(items) + (f"  {len(out)} groups" if len(out) > len(shown) else ""))
 
 
+def cmd_rm(a):
+    rows = load()
+    if not 1 <= a.n <= len(rows):
+        die(f"no such task: {a.n}  ({len(rows)} in log)")
+    s, e, t = rows[-a.n]
+    d = (e or now()) - s
+    print(f"{s:%m-%d}  {hhmm(s) + '-' + (hhmm(e) if e else 'now'):<11}  {dur(d):>6}  {t}")
+    if not a.yes:
+        try:
+            ok = input("rm? [y/N] ").strip().lower() in ("y", "yes")
+        except EOFError:
+            ok = False
+        if not ok:
+            print("kept")
+            return
+    del rows[-a.n]
+    save(rows)
+    print("removed")
+
+
 def cmd_edit(a):
     if not os.path.exists(FILE):
         open(FILE, "a").close()
@@ -289,6 +310,11 @@ def build():
     s.add_argument("--since", metavar="DATE")
     s.add_argument("--until", metavar="DATE")
     s.set_defaults(fn=cmd_stats)
+
+    s = sub.add_parser("rm", help="delete the Nth newest task (1 = latest, same order as ls)")
+    s.add_argument("n", nargs="?", type=int, default=1)
+    s.add_argument("-y", "--yes", action="store_true", help="do not ask")
+    s.set_defaults(fn=cmd_rm)
 
     s = sub.add_parser("edit", help="open the log in $EDITOR")
     s.set_defaults(fn=cmd_edit)

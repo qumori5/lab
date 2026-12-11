@@ -32,6 +32,7 @@ Requires Python 3.8+.
 | `tt` | status |
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
+| `tt rm [N]` | delete the Nth newest task (default: latest). asks first, `-y` skips |
 | `tt edit` | open the log in `$EDITOR` |
 
 `tt start <text>` is the explicit form (needed only if the text begins with a command name).
@@ -41,6 +42,7 @@ Requires Python 3.8+.
 ```
 tt stop --at 17:30            # forgot to stop; end at 17:30
 tt メール返信 --at 14:00      # forgot to start; began at 14:00
+tt rm                         # delete the latest task (tt rm 3 = third newest, as in ls)
 tt edit                       # anything else: it is a plain text file
 ```
 
