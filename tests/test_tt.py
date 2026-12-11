@@ -67,6 +67,40 @@ class TestTT(unittest.TestCase):
         out, _ = self.run_tt("10:10", "ls", "-s", "dur", "-r")
         self.assertTrue(out.splitlines()[0].endswith("short"))
 
+    def seed(self):
+        with open(self.file, "w", encoding="utf-8") as f:
+            f.write("2026-12-09T09:00:00\t2026-12-09T10:00:00\tメール返信\n"
+                    "2026-12-10T09:00:00\t2026-12-10T09:30:00\tメール確認\n"
+                    "2026-12-10T10:00:00\t2026-12-10T12:00:00\t資料\n"
+                    "2026-12-11T09:00:00\t2026-12-11T09:30:00\tメール返信\n")
+
+    def test_stats_by_day_with_search(self):
+        self.seed()
+        out, _ = self.run_tt("20:00", "stats", "メール")
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertTrue(lines[0].startswith("12-11  "))  # newest first
+        self.assertTrue(lines[2].startswith("12-09  "))
+        self.assertIn("1h00m", lines[2])
+        self.assertEqual(lines[-1], "-- 3 tasks  2h00m  avg 40m")
+
+    def test_stats_by_name_sorted_by_total(self):
+        self.seed()
+        out, _ = self.run_tt("20:00", "stats", "-b", "name")
+        lines = out.splitlines()
+        self.assertTrue(lines[0].endswith("資料"))
+        self.assertTrue(lines[1].endswith("メール返信"))
+        self.assertIn("2x", lines[1])
+        self.assertIn("1h30m", lines[1])
+
+    def test_stats_month_and_limit(self):
+        self.seed()
+        out, _ = self.run_tt("20:00", "stats", "-b", "month")
+        self.assertTrue(out.startswith("2026-12"))
+        out, _ = self.run_tt("20:00", "stats", "-n", "1")
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertIn("3 groups", out)
+
 
 if __name__ == "__main__":
     unittest.main()

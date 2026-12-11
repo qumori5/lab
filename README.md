@@ -31,6 +31,7 @@ Requires Python 3.8+.
 | `tt stop` | stop (`off`) |
 | `tt` | status |
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
+| `tt stats [words]` | count and total time per day / week / month / name |
 | `tt edit` | open the log in `$EDITOR` |
 
 `tt start <text>` is the explicit form (needed only if the text begins with a command name).
@@ -58,6 +59,26 @@ tt ls --since 12-01 --until 12-10
 
 Search is a case-insensitive substring match. The summary line (`N tasks  total  avg`)
 covers every match, not only the rows shown.
+
+### stats
+
+```
+$ tt stats メール
+12-11    1x    30m  ##########
+12-10    1x    30m  ##########
+12-09    1x  1h00m  ####################
+-- 3 tasks  2h00m  avg 40m
+```
+
+```
+tt stats                    # per day (default)
+tt stats -b week            # day | week | month | name
+tt stats -b name            # per distinct task text, biggest first
+tt stats mail --since 12-01 # same filters as ls
+tt stats -s count -n 20     # sort: key | total | count
+```
+
+Same search and period options as `ls`. The summary line covers every match.
 
 ### Warning
 

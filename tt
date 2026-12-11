@@ -5,6 +5,7 @@
   tt stop               stop (off)
   tt                    status
   tt ls [words]         list / search, always with a summary line
+  tt stats [words]      count and total time per day / week / month / name
   tt edit               open the log in $EDITOR
 """
 import argparse
@@ -16,7 +17,7 @@ from datetime import datetime, timedelta
 FILE = os.path.expanduser(os.environ.get("TT_FILE", "~/.tt.tsv"))
 WARN_HOURS = float(os.environ.get("TT_WARN_HOURS", "3"))
 FMT = "%Y-%m-%dT%H:%M:%S"
-COMMANDS = {"start", "stop", "status", "ls", "edit"}
+COMMANDS = {"start", "stop", "status", "ls", "stats", "edit"}
 
 
 # ---- helpers -------------------------------------------------------------
@@ -153,14 +154,11 @@ def cmd_status(a):
         print("--   idle")
 
 
-def cmd_ls(a):
-    rows = load()
-    warn_long(rows, "tt stop --at HH:MM")
-    ref = now()
+def select(a, rows, ref):
+    """Rows matching query / period: [(start, end, text, duration)]."""
     q = " ".join(a.query).lower()
     since = parse_date("today", ref) if a.today else (parse_date(a.since, ref) if a.since else None)
     until = parse_date(a.until, ref) + timedelta(days=1) if a.until else None
-
     items = []
     for s, e, t in rows:
         if q and q not in t.lower():
@@ -170,6 +168,22 @@ def cmd_ls(a):
         if until and s >= until:
             continue
         items.append((s, e, t, (e or ref) - s))
+    return items
+
+
+def summary(items, shown=None, limit=None):
+    total = sum((x[3] for x in items), timedelta())
+    avg = total / len(items) if items else timedelta()
+    word = "task" if len(items) == 1 else "tasks"
+    tail = f"  (showing {limit})" if shown is not None and shown > limit else ""
+    return f"-- {len(items)} {word}  {dur(total)}  avg {dur(avg)}{tail}"
+
+
+def cmd_ls(a):
+    rows = load()
+    warn_long(rows, "tt stop --at HH:MM")
+    ref = now()
+    items = select(a, rows, ref)
 
     # default direction: start desc, dur desc, name asc; -r flips
     keys = {"start": (lambda x: x[0], True), "dur": (lambda x: x[3], True),
@@ -180,12 +194,55 @@ def cmd_ls(a):
     for s, e, t, d in items[:a.n]:
         end = hhmm(e) if e else "now"
         print(f"{s:%m-%d}  {hhmm(s) + '-' + end:<11}  {dur(d):>6}  {t}")
+    print(summary(items, len(items), a.n))
 
-    total = sum((x[3] for x in items), timedelta())
-    avg = total / len(items) if items else timedelta()
-    word = "task" if len(items) == 1 else "tasks"
-    tail = f"  (showing {a.n})" if len(items) > a.n else ""
-    print(f"-- {len(items)} {word}  {dur(total)}  avg {dur(avg)}{tail}")
+
+def group_key(by, s, t, ref):
+    if by == "day":
+        return s.strftime("%m-%d" if s.year == ref.year else "%Y-%m-%d")
+    if by == "week":  # monday of that week
+        m = s - timedelta(days=s.weekday())
+        return "wk " + m.strftime("%m-%d" if m.year == ref.year else "%Y-%m-%d")
+    if by == "month":
+        return s.strftime("%Y-%m")
+    return t
+
+
+def cmd_stats(a):
+    rows = load()
+    warn_long(rows, "tt stop --at HH:MM")
+    ref = now()
+    items = select(a, rows, ref)
+
+    groups = {}  # label -> [sort key, count, total]
+    for s, e, t, d in items:
+        k = group_key(a.by, s, t, ref)
+        sk = s.strftime("%Y%m%d") if a.by in ("day", "week", "month") else k
+        g = groups.setdefault(k, [sk, 0, timedelta()])
+        if a.by == "week":
+            g[0] = (s - timedelta(days=s.weekday())).strftime("%Y%m%d")
+        g[1] += 1
+        g[2] += d
+    out = [(k, g[0], g[1], g[2]) for k, g in groups.items()]
+
+    by_name = a.by == "name"
+    sort = a.sort or ("total" if by_name else "key")
+    # default direction: key desc (name: asc), total/count desc; -r flips
+    keys = {"key": (lambda x: x[1].lower(), not by_name),
+            "total": (lambda x: x[3], True), "count": (lambda x: x[2], True)}
+    key, desc = keys[sort]
+    out.sort(key=key, reverse=desc != a.reverse)
+
+    shown = out[:a.n]
+    top = max((x[3] for x in shown), default=timedelta())
+    for k, _, c, d in shown:
+        n = max(1, round(20 * d / top)) if top else 0
+        bar = "#" * n
+        if by_name:
+            print(f"{c:>3}x  {dur(d):>7}  {bar:<20}  {k}")
+        else:
+            print(f"{k:<10}  {c:>3}x  {dur(d):>7}  {bar}")
+    print(summary(items) + (f"  {len(out)} groups" if len(out) > len(shown) else ""))
 
 
 def cmd_edit(a):
@@ -221,6 +278,17 @@ def build():
     s.add_argument("--since", metavar="DATE")
     s.add_argument("--until", metavar="DATE")
     s.set_defaults(fn=cmd_ls)
+
+    s = sub.add_parser("stats", help="count and total time per day / week / month / name")
+    s.add_argument("query", nargs="*", help="substring to search")
+    s.add_argument("-b", "--by", choices=["day", "week", "month", "name"], default="day")
+    s.add_argument("-n", type=int, default=10, help="groups to show (default 10)")
+    s.add_argument("-s", "--sort", choices=["key", "total", "count"])
+    s.add_argument("-r", "--reverse", action="store_true")
+    s.add_argument("--today", action="store_true")
+    s.add_argument("--since", metavar="DATE")
+    s.add_argument("--until", metavar="DATE")
+    s.set_defaults(fn=cmd_stats)
 
     s = sub.add_parser("edit", help="open the log in $EDITOR")
     s.set_defaults(fn=cmd_edit)
