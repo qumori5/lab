@@ -1,0 +1,17 @@
+# OS / editor
+.DS_Store
+.Rhistory
+.RData
+.Rproj.user/
+
+# Secrets
+.env
+.env.*
+
+# Dependencies and caches
+node_modules/
+.venv/
+__pycache__/
+
+# Data (keep large or private files out of git)
+data/
