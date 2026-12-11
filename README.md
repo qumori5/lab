@@ -6,7 +6,7 @@ Minimal work log for the terminal. One file, Python stdlib only.
 $ tt メール返信
 on   14:32  メール返信
 
-$ tt stop
+$ tt off
 off  14:32-15:10  38m  メール返信
 
 $ tt ls メール
@@ -27,8 +27,8 @@ Requires Python 3.8+.
 
 | command | what |
 |---|---|
-| `tt <text>` | start (`on`). a running task is closed at the same moment |
-| `tt stop` | stop (`off`) |
+| `tt <text>` | start. a running task is closed at the same moment |
+| `tt off` | stop. `end` and `stop` work too |
 | `tt` | status |
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
@@ -36,12 +36,12 @@ Requires Python 3.8+.
 | `tt edit` | open the log in `$EDITOR` |
 | `tt -h` | help (Japanese) |
 
-`tt start <text>` is the explicit form (needed only if the text begins with a command name).
+`tt on <text>` (or `tt start <text>`) is the explicit form (needed only if the text begins with a command name).
 
 ### Fix mistakes
 
 ```
-tt stop --at 17:30            # forgot to stop; end at 17:30
+tt off --at 17:30            # forgot to stop; end at 17:30
 tt メール返信 --at 14:00      # forgot to start; began at 14:00
 tt rm                         # delete the latest task (tt rm 3 = third newest, as in ls)
 tt edit                       # anything else: it is a plain text file

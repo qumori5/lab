@@ -168,6 +168,13 @@ class TestTT(unittest.TestCase):
             self.assertIn("使い方", out)
         self.assertFalse(os.path.exists(self.file))
 
+    def test_on_off_and_aliases(self):
+        for on, off in (("on", "off"), ("start", "end"), ("on", "stop")):
+            out, _ = self.run_tt("09:00", on, "a")
+            self.assertEqual(out, "on   09:00  a\n")
+            out, _ = self.run_tt("09:10", off)
+            self.assertEqual(out, "off  09:00-09:10  10m  a\n")
+
 
 if __name__ == "__main__":
     unittest.main()
