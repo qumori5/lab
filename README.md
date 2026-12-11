@@ -85,11 +85,11 @@ Same search and period options as `ls`. The summary line covers every match.
 ### Warning
 
 If the running task has been on for more than 3 hours, `tt` and `tt ls` print a
-`warn` line to stderr. Change it with `TT_WARN_HOURS`.
+`warn` line to stderr. Change it with `warn_hours` or `TT_WARN_HOURS`.
 
 ## Data
 
-`~/.tt.tsv` (override with `TT_FILE`). UTF-8, one task per line, tab separated:
+`~/.tt.tsv` by default. UTF-8, one task per line, tab separated:
 
 ```
 2026-12-11T14:32:00	2026-12-11T15:10:00	メール返信
@@ -97,6 +97,21 @@ If the running task has been on for more than 3 hours, `tt` and `tt ls` print a
 ```
 
 Works with `grep`, `awk`, `sort`, and git.
+
+## Config
+
+Optional `~/.ttrc`, one per device:
+
+```
+file = ~/Dropbox/codes/tt/tt.tsv
+warn_hours = 3
+```
+
+`TT_FILE` and `TT_WARN_HOURS` override it. The path is the rest of the line
+(spaces are fine, no quotes). The folder must already exist.
+
+To share one log between devices, point each `file` at the same synced file.
+Do not write from two devices at once: the sync may create a conflicted copy.
 
 ## Test
 

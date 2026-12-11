@@ -15,8 +15,8 @@ import subprocess
 import sys
 from datetime import datetime, timedelta
 
-FILE = os.path.expanduser(os.environ.get("TT_FILE", "~/.tt.tsv"))
-WARN_HOURS = float(os.environ.get("TT_WARN_HOURS", "3"))
+FILE = ""  # set by configure()
+WARN_HOURS = 3.0
 FMT = "%Y-%m-%dT%H:%M:%S"
 COMMANDS = {"start", "stop", "status", "ls", "stats", "rm", "edit"}
 
@@ -26,6 +26,41 @@ COMMANDS = {"start", "stop", "status", "ls", "stats", "rm", "edit"}
 def die(msg):
     print("err  " + msg, file=sys.stderr)
     sys.exit(1)
+
+
+def read_config():
+    """key = value lines from ~/.ttrc (per device). Keys: file, warn_hours."""
+    path = os.path.expanduser(os.environ.get("TT_CONFIG", "~/.ttrc"))
+    conf = {}
+    if not os.path.exists(path):
+        return conf
+    with open(path, encoding="utf-8-sig") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            k, sep, v = line.partition("=")
+            k, v = k.strip(), v.strip()
+            # a typo must not silently send the log somewhere else
+            if not sep or k not in ("file", "warn_hours") or not v:
+                die(f"bad config: {path} line {n}")
+            conf[k] = v
+    return conf
+
+
+def configure():
+    """Environment variables win over the config file."""
+    global FILE, WARN_HOURS
+    conf = read_config()
+    FILE = os.path.expanduser(os.environ.get("TT_FILE") or conf.get("file") or "~/.tt.tsv")
+    v = os.environ.get("TT_WARN_HOURS") or conf.get("warn_hours") or "3"
+    try:
+        WARN_HOURS = float(v)
+    except ValueError:
+        die(f"bad warn_hours: {v}")
+    # e.g. a synced folder that is gone or not yet granted: do not show an empty log
+    if not os.path.isdir(os.path.dirname(FILE) or "."):
+        die(f"no such folder for log: {FILE}")
 
 
 def now():
@@ -328,6 +363,7 @@ def main():
     elif argv[0] not in COMMANDS and argv[0] not in ("-h", "--help"):
         argv = ["start"] + argv
     a = build().parse_args(argv)
+    configure()
     a.fn(a)
 
 

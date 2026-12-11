@@ -15,8 +15,11 @@ class TestTT(unittest.TestCase):
     def tearDown(self):
         self.d.cleanup()
 
-    def run_tt(self, now, *args, code=0, stdin=""):
-        env = dict(os.environ, TT_FILE=self.file, TT_NOW=f"2026-12-11T{now}:00")
+    def run_tt(self, now, *args, code=0, stdin="", extra=None):
+        env = dict(os.environ, TT_FILE=self.file, TT_NOW=f"2026-12-11T{now}:00",
+                   TT_CONFIG=os.path.join(self.d.name, "ttrc"))
+        env.pop("TT_WARN_HOURS", None)
+        env.update(extra or {})
         r = subprocess.run([sys.executable, TT, *args], env=env,
                            capture_output=True, text=True, input=stdin)
         self.assertEqual(r.returncode, code, r.stderr)
@@ -125,6 +128,39 @@ class TestTT(unittest.TestCase):
     def test_rm_out_of_range(self):
         self.seed()
         self.run_tt("20:00", "rm", "9", "-y", code=1)
+
+    def write_config(self, text):
+        with open(os.path.join(self.d.name, "ttrc"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_config_sets_log_file(self):
+        path = os.path.join(self.d.name, "with space.tsv")
+        self.write_config(f"# comment\nfile = {path}\n")
+        self.run_tt("09:00", "a", extra={"TT_FILE": ""})
+        self.assertTrue(os.path.exists(path))
+        self.assertFalse(os.path.exists(self.file))
+
+    def test_env_wins_over_config(self):
+        path = os.path.join(self.d.name, "conf.tsv")
+        self.write_config(f"file = {path}\n")
+        self.run_tt("09:00", "a")
+        self.assertTrue(os.path.exists(self.file))
+        self.assertFalse(os.path.exists(path))
+
+    def test_config_warn_hours(self):
+        self.write_config("warn_hours = 20\n")
+        self.run_tt("09:00", "a")
+        _, err = self.run_tt("20:00")
+        self.assertEqual(err, "")
+
+    def test_bad_config_or_missing_folder_is_an_error(self):
+        self.write_config("fil = x\n")
+        _, err = self.run_tt("09:00", "a", code=1)
+        self.assertIn("bad config", err)
+        self.write_config("")
+        missing = os.path.join(self.d.name, "no", "log.tsv")
+        _, err = self.run_tt("09:00", code=1, extra={"TT_FILE": missing})
+        self.assertIn("no such folder", err)
 
 
 if __name__ == "__main__":
