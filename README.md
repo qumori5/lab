@@ -1,1 +1,82 @@
 # tt
+
+Minimal work log for the terminal. One file, Python stdlib only.
+
+```
+$ tt メール返信
+on   14:32  メール返信
+
+$ tt stop
+off  14:32-15:10  38m  メール返信
+
+$ tt ls メール
+12-11  14:32-15:10     38m  メール返信
+12-11  09:10-09:22     12m  メール確認
+-- 2 tasks  50m  avg 25m
+```
+
+## Install
+
+```
+ln -s "$PWD/tt" ~/.local/bin/tt     # or anywhere on PATH
+```
+
+Requires Python 3.8+.
+
+## Usage
+
+| command | what |
+|---|---|
+| `tt <text>` | start (`on`). a running task is closed at the same moment |
+| `tt stop` | stop (`off`) |
+| `tt` | status |
+| `tt ls [words]` | list / search. last line is the summary of **all** matches |
+| `tt edit` | open the log in `$EDITOR` |
+
+`tt start <text>` is the explicit form (needed only if the text begins with a command name).
+
+### Fix mistakes
+
+```
+tt stop --at 17:30            # forgot to stop; end at 17:30
+tt メール返信 --at 14:00      # forgot to start; began at 14:00
+tt edit                       # anything else: it is a plain text file
+```
+
+Time formats: `HH:MM` (today; yesterday if still ahead), `MM-DD HH:MM`, `YYYY-MM-DD HH:MM`.
+
+### ls
+
+```
+tt ls                       # last 10
+tt ls mail -n 30            # search, show 30 rows
+tt ls -s dur                # sort: start (default) | dur | name
+tt ls -s name -r            # reverse
+tt ls --today
+tt ls --since 12-01 --until 12-10
+```
+
+Search is a case-insensitive substring match. The summary line (`N tasks  total  avg`)
+covers every match, not only the rows shown.
+
+### Warning
+
+If the running task has been on for more than 3 hours, `tt` and `tt ls` print a
+`warn` line to stderr. Change it with `TT_WARN_HOURS`.
+
+## Data
+
+`~/.tt.tsv` (override with `TT_FILE`). UTF-8, one task per line, tab separated:
+
+```
+2026-12-11T14:32:00	2026-12-11T15:10:00	メール返信
+2026-12-11T15:10:00		資料作成          <- empty end = running
+```
+
+Works with `grep`, `awk`, `sort`, and git.
+
+## Test
+
+```
+python3 -m unittest discover tests
+```

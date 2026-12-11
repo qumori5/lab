@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""tt - minimal work log for the terminal. One TSV file, stdlib only.
+
+  tt <what you do>      start (on)
+  tt stop               stop (off)
+  tt                    status
+  tt ls [words]         list / search, always with a summary line
+  tt edit               open the log in $EDITOR
+"""
+import argparse
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta
+
+FILE = os.path.expanduser(os.environ.get("TT_FILE", "~/.tt.tsv"))
+WARN_HOURS = float(os.environ.get("TT_WARN_HOURS", "3"))
+FMT = "%Y-%m-%dT%H:%M:%S"
+COMMANDS = {"start", "stop", "status", "ls", "edit"}
+
+
+# ---- helpers -------------------------------------------------------------
+
+def die(msg):
+    print("err  " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def now():
+    v = os.environ.get("TT_NOW")  # for tests
+    if v:
+        return datetime.strptime(v, FMT)
+    return datetime.now().replace(microsecond=0)
+
+
+def dur(td):
+    m = max(int(td.total_seconds() // 60), 0)
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m" if h else f"{m}m"
+
+
+def parse_dt(s, ref):
+    """HH:MM (today, or yesterday if that is still ahead), MM-DD HH:MM, YYYY-MM-DD HH:MM."""
+    s = s.strip()
+    try:
+        if " " in s:
+            d, t = s.split(None, 1)
+            if d.count("-") == 1:
+                d = f"{ref.year}-{d}"
+            return datetime.strptime(f"{d} {t}", "%Y-%m-%d %H:%M")
+        t = datetime.strptime(s, "%H:%M")
+        dt = ref.replace(hour=t.hour, minute=t.minute, second=0)
+        return dt - timedelta(days=1) if dt > ref else dt
+    except ValueError:
+        die(f"bad time: {s}  (HH:MM | MM-DD HH:MM)")
+
+
+def parse_date(s, ref):
+    if s == "today":
+        return ref.replace(hour=0, minute=0, second=0)
+    for f in ("%Y-%m-%d", "%m-%d"):
+        try:
+            d = datetime.strptime(s, f)
+            if f == "%m-%d":
+                d = d.replace(year=ref.year)
+            return d
+        except ValueError:
+            pass
+    die(f"bad date: {s}  (today | MM-DD | YYYY-MM-DD)")
+
+
+def load():
+    rows = []
+    if not os.path.exists(FILE):
+        return rows
+    with open(FILE, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            if not line.strip():
+                continue
+            p = line.split("\t")
+            try:
+                s = datetime.strptime(p[0], FMT)
+                e = datetime.strptime(p[1], FMT) if p[1] else None
+                rows.append([s, e, "\t".join(p[2:])])
+            except (ValueError, IndexError):
+                print(f"warn  skip line {n}", file=sys.stderr)
+    return rows
+
+
+def save(rows):
+    tmp = FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        for s, e, t in rows:
+            f.write(f"{s.strftime(FMT)}\t{e.strftime(FMT) if e else ''}\t{t}\n")
+    os.replace(tmp, FILE)
+
+
+def running(rows):
+    return rows[-1] if rows and rows[-1][1] is None else None
+
+
+def hhmm(d):
+    return d.strftime("%H:%M")
+
+
+def warn_long(rows, hint):
+    r = running(rows)
+    if r and (now() - r[0]) > timedelta(hours=WARN_HOURS):
+        print(f"warn  on for {dur(now() - r[0])}  ({hint})", file=sys.stderr)
+
+
+# ---- commands ------------------------------------------------------------
+
+def cmd_start(a):
+    text = " ".join(a.text).replace("\t", " ").strip()
+    if not text:
+        die("what are you doing?")
+    t = parse_dt(a.at, now()) if a.at else now()
+    rows = load()
+    r = running(rows)
+    if r:
+        if t < r[0]:
+            die("start is before the running task's start")
+        r[1] = t
+        if t - r[0] > timedelta(hours=WARN_HOURS):
+            print(f"warn  last one ran {dur(t - r[0])}  (fix: tt edit)", file=sys.stderr)
+    rows.append([t, None, text])
+    save(rows)
+    print(f"on   {hhmm(t)}  {text}")
+
+
+def cmd_stop(a):
+    rows = load()
+    r = running(rows)
+    if not r:
+        die("not running")
+    t = parse_dt(a.at, now()) if a.at else now()
+    if t < r[0]:
+        die("end is before start")
+    r[1] = t
+    save(rows)
+    print(f"off  {hhmm(r[0])}-{hhmm(t)}  {dur(t - r[0])}  {r[2]}")
+
+
+def cmd_status(a):
+    rows = load()
+    r = running(rows)
+    warn_long(rows, "tt stop --at HH:MM")
+    if r:
+        print(f"on   {hhmm(r[0])}-  {dur(now() - r[0])}  {r[2]}")
+    else:
+        print("--   idle")
+
+
+def cmd_ls(a):
+    rows = load()
+    warn_long(rows, "tt stop --at HH:MM")
+    ref = now()
+    q = " ".join(a.query).lower()
+    since = parse_date("today", ref) if a.today else (parse_date(a.since, ref) if a.since else None)
+    until = parse_date(a.until, ref) + timedelta(days=1) if a.until else None
+
+    items = []
+    for s, e, t in rows:
+        if q and q not in t.lower():
+            continue
+        if since and s < since:
+            continue
+        if until and s >= until:
+            continue
+        items.append((s, e, t, (e or ref) - s))
+
+    # default direction: start desc, dur desc, name asc; -r flips
+    keys = {"start": (lambda x: x[0], True), "dur": (lambda x: x[3], True),
+            "name": (lambda x: x[2].lower(), False)}
+    key, desc = keys[a.sort]
+    items.sort(key=key, reverse=desc != a.reverse)
+
+    for s, e, t, d in items[:a.n]:
+        end = hhmm(e) if e else "now"
+        print(f"{s:%m-%d}  {hhmm(s) + '-' + end:<11}  {dur(d):>6}  {t}")
+
+    total = sum((x[3] for x in items), timedelta())
+    avg = total / len(items) if items else timedelta()
+    word = "task" if len(items) == 1 else "tasks"
+    tail = f"  (showing {a.n})" if len(items) > a.n else ""
+    print(f"-- {len(items)} {word}  {dur(total)}  avg {dur(avg)}{tail}")
+
+
+def cmd_edit(a):
+    if not os.path.exists(FILE):
+        open(FILE, "a").close()
+    subprocess.call([os.environ.get("EDITOR", "vi"), FILE])
+
+
+# ---- main ----------------------------------------------------------------
+
+def build():
+    p = argparse.ArgumentParser(prog="tt", description="minimal work log")
+    sub = p.add_subparsers(dest="cmd")
+
+    s = sub.add_parser("start", help="start a task (tt <text> works too)")
+    s.add_argument("text", nargs="+")
+    s.add_argument("--at", metavar="TIME", help="start time: HH:MM | MM-DD HH:MM")
+    s.set_defaults(fn=cmd_start)
+
+    s = sub.add_parser("stop", help="stop the running task")
+    s.add_argument("--at", metavar="TIME", help="end time: HH:MM | MM-DD HH:MM")
+    s.set_defaults(fn=cmd_stop)
+
+    s = sub.add_parser("status", help="show the running task")
+    s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("ls", help="list / search with summary")
+    s.add_argument("query", nargs="*", help="substring to search")
+    s.add_argument("-n", type=int, default=10, help="rows to show (default 10)")
+    s.add_argument("-s", "--sort", choices=["start", "dur", "name"], default="start")
+    s.add_argument("-r", "--reverse", action="store_true")
+    s.add_argument("--today", action="store_true")
+    s.add_argument("--since", metavar="DATE")
+    s.add_argument("--until", metavar="DATE")
+    s.set_defaults(fn=cmd_ls)
+
+    s = sub.add_parser("edit", help="open the log in $EDITOR")
+    s.set_defaults(fn=cmd_edit)
+    return p
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        argv = ["status"]
+    elif argv[0] not in COMMANDS and argv[0] not in ("-h", "--help"):
+        argv = ["start"] + argv
+    a = build().parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
