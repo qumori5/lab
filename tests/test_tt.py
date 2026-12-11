@@ -162,11 +162,10 @@ class TestTT(unittest.TestCase):
         _, err = self.run_tt("09:00", code=1, extra={"TT_FILE": missing})
         self.assertIn("no such folder", err)
 
-    def test_japanese_help(self):
-        out, _ = self.run_tt("20:00", "-h", "jp")
-        self.assertIn("使い方", out)
-        out, _ = self.run_tt("20:00", "-h")
-        self.assertIn("usage:", out)
+    def test_help_is_japanese(self):
+        for args in (["-h"], ["--help"]):
+            out, _ = self.run_tt("20:00", *args)
+            self.assertIn("使い方", out)
         self.assertFalse(os.path.exists(self.file))
 
 
