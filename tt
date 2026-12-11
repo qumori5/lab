@@ -398,6 +398,7 @@ def cmd_watch(a):
         print("\n".join(watch_frame(r, now(), goal, 80)))
         return
     out = sys.stdout
+    keys = KeyReader()
     out.write("\033[?1049h\033[?25l")  # alt screen, hide cursor
     try:
         while True:
@@ -406,12 +407,49 @@ def cmd_watch(a):
             top = max((rows - len(lines)) // 2, 0)
             out.write("\033[H\033[2J" + "\n" * top + "\n".join(lines) + "\n")
             out.flush()
-            time.sleep(1 - (time.time() % 1))  # tick on the second
+            if keys.wait(1 - (time.time() % 1)):  # tick on the second
+                break
     except KeyboardInterrupt:
         pass
     finally:
+        keys.close()
         out.write("\033[?25h\033[?1049l")
         out.flush()
+
+
+class KeyReader:
+    """Sleep until the next tick, but report q / Esc. No-op without a tty."""
+
+    def __init__(self):
+        self.fd = self.old = None
+        try:
+            import termios, tty
+            self.termios = termios
+            if sys.stdin.isatty():
+                self.fd = sys.stdin.fileno()
+                self.old = termios.tcgetattr(self.fd)
+                tty.setcbreak(self.fd)  # Ctrl-C still works
+        except Exception:
+            self.fd = self.old = None
+
+    def wait(self, timeout):
+        """True if the user asked to quit."""
+        if self.fd is None:
+            time.sleep(timeout)
+            return False
+        import select
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return False
+        data = os.read(self.fd, 32)
+        if data[:1] in (b"q", b"Q"):
+            return True
+        if data == b"\x1b":  # bare Esc (arrow keys arrive as \x1b[...)
+            return True
+        return False
+
+    def close(self):
+        if self.fd is not None and self.old is not None:
+            self.termios.tcsetattr(self.fd, self.termios.TCSADRAIN, self.old)
 
 
 HELP = """tt - minimal work log
@@ -424,7 +462,7 @@ usage:
   tt ls [words]         list / search, summary of all matches
   tt stats [words]      count and total time
   tt rm [N]             delete the Nth newest task (default 1), asks first
-  tt watch [--goal 25m] keep a big elapsed time + progress bar on screen (Ctrl-C quits)
+  tt watch [--goal 25m] keep a big elapsed time + progress bar on screen (q / Esc / Ctrl-C quits)
   tt -h                 this help
   tt -h jp              help in Japanese
 
@@ -465,7 +503,7 @@ HELP_JP = """tt - ターミナル用の作業ログ
   tt ls [語]            一覧・検索 (最終行は一致した全件の合計)
   tt stats [語]         件数と合計時間の集計
   tt rm [N]             新しい方から N 番目を削除 (省略時は最新、確認あり)
-  tt watch [--goal 25m] 経過時間とプログレスバーを大きく出し続ける (Ctrl-C で終了)
+  tt watch [--goal 25m] 経過時間とプログレスバーを大きく出し続ける (q / Esc / Ctrl-C で終了)
   tt -h                 英語のヘルプ
   tt -h jp              このヘルプ
 
