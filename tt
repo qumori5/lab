@@ -308,6 +308,46 @@ def cmd_edit(a):
     subprocess.call([os.environ.get("EDITOR", "vi"), FILE])
 
 
+HELP = """tt - minimal work log
+
+usage:
+  tt <text>             start (the running task is closed)
+  tt on <text>          same (also: start)
+  tt off                stop (also: end, stop)
+  tt                    status
+  tt ls [words]         list / search, summary of all matches
+  tt stats [words]      count and total time
+  tt rm [N]             delete the Nth newest task (default 1), asks first
+  tt -h                 this help
+  tt -h jp              help in Japanese
+
+enter a time by hand (--at, default is now):
+  tt <text> --at 14:00  started at 14:00
+  tt off --at 17:30     ended at 17:30
+  time: HH:MM, or "MM-DD HH:MM" for an earlier day
+
+change a recorded entry:
+  tt edit               open the log file in $EDITOR
+
+ls options:
+  -n N                  rows to show (default 10)
+  -s start|dur|name     sort
+  -r                    reverse
+  --today               today only
+  --since DATE          from (MM-DD or YYYY-MM-DD)
+  --until DATE          to
+
+stats options:
+  -b day|week|month|name  group by (default day)
+  -s key|total|count      sort
+  -n, -r, --today, --since, --until  same as ls
+
+config ~/.ttrc (optional, per device):
+  file = ~/Dropbox/codes/tt/tt.tsv   log file (default ~/.tt.tsv)
+  warn_hours = 3                     warn after this many hours
+  TT_FILE and TT_WARN_HOURS override it.
+"""
+
 HELP_JP = """tt - ターミナル用の作業ログ
 
 使い方:
@@ -318,12 +358,16 @@ HELP_JP = """tt - ターミナル用の作業ログ
   tt ls [語]            一覧・検索 (最終行は一致した全件の合計)
   tt stats [語]         件数と合計時間の集計
   tt rm [N]             新しい方から N 番目を削除 (省略時は最新、確認あり)
-  tt edit               記録ファイルを $EDITOR で開く
-  tt -h                 このヘルプ
+  tt -h                 英語のヘルプ
+  tt -h jp              このヘルプ
 
-時刻の修正 (HH:MM または "MM-DD HH:MM"):
-  tt off --at 17:30    止め忘れ: 17:30 で終了にする
-  tt <内容> --at 14:00  始め忘れ: 14:00 から開始にする
+時刻の手入力 (--at。省略すると今の時刻):
+  tt <内容> --at 14:00  14:00 に開始したことにする
+  tt off --at 17:30     17:30 に終了したことにする
+  時刻は HH:MM。前の日は "MM-DD HH:MM"
+
+記録済みの内容や時刻を直すとき:
+  tt edit               記録ファイルを開いて書き換える
 
 ls のオプション:
   -n 件数               表示件数 (既定 10)
@@ -399,7 +443,7 @@ def build():
 def main():
     argv = sys.argv[1:]
     if argv and argv[0] in ("-h", "--help"):
-        print(HELP_JP, end="")
+        print(HELP_JP if argv[1:] == ["jp"] else HELP, end="")
         return
     if not argv:
         argv = ["status"]
