@@ -382,15 +382,6 @@ def watch_frame(r, ref, goal, cols, color=False):
     return out
 
 
-def center(lines, cols):
-    """Center each line by its visible width (ANSI codes ignored)."""
-    res = []
-    for ln in lines:
-        vis = len(re.sub(r"\033\[[0-9;]*m", "", ln))
-        res.append(" " * max((cols - vis) // 2, 0) + ln)
-    return res
-
-
 def cmd_watch(a):
     goal = parse_goal(a.goal)
     if not sys.stdout.isatty():  # piped / tests: one frame, no screen control
@@ -399,21 +390,23 @@ def cmd_watch(a):
         return
     out = sys.stdout
     keys = KeyReader()
-    out.write("\033[?1049h\033[?25l")  # alt screen, hide cursor
+    out.write("\033[?25l")  # hide cursor; draw in place, no alt screen
+    prev = 0
     try:
         while True:
-            cols, rows = shutil.get_terminal_size((80, 24))
-            lines = center(watch_frame(running(load()), now(), goal, cols, True), cols)
-            top = max((rows - len(lines)) // 2, 0)
-            out.write("\033[H\033[2J" + "\n" * top + "\n".join(lines) + "\n")
+            cols, _ = shutil.get_terminal_size((80, 24))
+            lines = watch_frame(running(load()), now(), goal, cols, True)
+            up = f"\033[{prev}A" if prev else ""
+            out.write("\r" + up + "\033[J" + "\n".join(lines) + "\n")
             out.flush()
+            prev = len(lines)
             if keys.wait(1 - (time.time() % 1)):  # tick on the second
                 break
     except KeyboardInterrupt:
         pass
     finally:
         keys.close()
-        out.write("\033[?25h\033[?1049l")
+        out.write("\033[?25h")
         out.flush()
 
 
