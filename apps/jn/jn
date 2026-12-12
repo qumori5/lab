@@ -11,7 +11,7 @@
 日付: 2026-12-01 / 12-01 / 12/1 / 20261201 / today(t) / yesterday(y) / -3(3日前)
 
 保存先: ~/Dropbox/codes/jn/YYYY-MM-DD.md (UTF-8)。tt と同じ Dropbox の下。
-  変更するには ~/.jnrc (端末ごと) に  dir = ~/Dropbox/xxx/jn  と書く。
+  変更するには ~/.jnrc か ~/Documents/.jnrc (端末ごと) に  dir = ~/Dropbox/xxx/jn  と書く。
   環境変数 JN_DIR があればそちらが優先。親フォルダが無いときはエラーにする
   (Dropbox が未接続のまま、端末内に別の日記ができるのを防ぐため)。
 長く書くときは、そのファイルを任意のテキストエディタで直接編集してよい。
@@ -25,9 +25,11 @@ from pathlib import Path
 
 
 def read_rc():
-    """~/.jnrc の `dir = パス` を読む (JN_CONFIG で場所を変更可)。"""
-    rc = Path(os.path.expanduser(os.environ.get("JN_CONFIG", "~/.jnrc")))
-    if not rc.exists():
+    """~/.jnrc か ~/Documents/.jnrc (a-Shell は ~ に書けない) の `dir = パス` を読む。
+    JN_CONFIG で場所を指定可。"""
+    cands = [os.environ.get("JN_CONFIG")] if os.environ.get("JN_CONFIG") else ["~/.jnrc", "~/Documents/.jnrc"]
+    rc = next((q for q in (Path(os.path.expanduser(c)) for c in cands) if q.exists()), None)
+    if rc is None:
         return None
     for n, line in enumerate(rc.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = line.strip()
