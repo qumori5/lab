@@ -21,6 +21,6 @@ a-Shell で PATH を使わない場合は `python jn/jn add 文章`。
 
 ## 設定
 
-- 保存先 (既定): `~/Dropbox/codes/diary/YYYY-MM-DD.md`
+- 保存先 (既定): `~/Dropbox/codes/jn/YYYY-MM-DD.md`
 - 変更: `~/.jnrc` に `dir = パス`、または環境変数 `JN_DIR`
 - 旧 `diary.py` の `~/.diaryrc` / `DIARY_DIR` は読まないので、使っていたら改名する

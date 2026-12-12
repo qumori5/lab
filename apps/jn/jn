@@ -10,8 +10,8 @@
 
 日付: 2026-12-01 / 12-01 / 12/1 / 20261201 / today(t) / yesterday(y) / -3(3日前)
 
-保存先: ~/Dropbox/codes/diary/YYYY-MM-DD.md (UTF-8)。tt と同じ Dropbox の下。
-  変更するには ~/.jnrc (端末ごと) に  dir = ~/Dropbox/xxx/diary  と書く。
+保存先: ~/Dropbox/codes/jn/YYYY-MM-DD.md (UTF-8)。tt と同じ Dropbox の下。
+  変更するには ~/.jnrc (端末ごと) に  dir = ~/Dropbox/xxx/jn  と書く。
   環境変数 JN_DIR があればそちらが優先。親フォルダが無いときはエラーにする
   (Dropbox が未接続のまま、端末内に別の日記ができるのを防ぐため)。
 長く書くときは、そのファイルを任意のテキストエディタで直接編集してよい。
@@ -40,15 +40,15 @@ def read_rc():
     return None
 
 
-def diary_dir():
-    v = os.environ.get("JN_DIR") or read_rc() or "~/Dropbox/codes/diary"
+def jn_dir():
+    v = os.environ.get("JN_DIR") or read_rc() or "~/Dropbox/codes/jn"
     d = Path(os.path.expanduser(v))
     if not d.parent.is_dir():  # 同期フォルダが無い/未許可のとき、空の日記を見せない
-        raise SystemExit(f"err  no such folder for diary: {d.parent}")
+        raise SystemExit(f"err  no such folder for jn: {d.parent}")
     return d
 
 
-JN_DIR = diary_dir()
+JN_DIR = jn_dir()
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 WEEK = "月火水木金土日"
 
