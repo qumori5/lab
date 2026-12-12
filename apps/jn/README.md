@@ -3,7 +3,7 @@
 メモ投稿ツール (a-Shell / iPhone 向け)。標準ライブラリのみ・1ファイル。
 
 ```sh
-jn                    # 直近10件の post を表示
+jn                    # post の一覧 (jn ls と同じ)
 jn add 今日は晴れ     # 「HH:MM 文章」を投稿
 jn list               # post の一覧 (ls でも同じ)
 jn rm                 # 番号を選んで post を削除

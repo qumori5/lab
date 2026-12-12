@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """jn - a-Shell(iPhone)向け メモ投稿ツール。標準ライブラリのみ・1ファイル。
 
-    jn                 直近10件の post を表示(新しいものが下)
+    jn                 jn ls と同じ(直近30件の一覧)
     jn add 文章        「HH:MM 文章」を1件投稿
                                     (文章が無ければ標準入力から。ショートカットからも使える)
     jn list [件数]     post の一覧(1件1行、新しいものが下。ls でも同じ)
@@ -198,17 +198,6 @@ def cmd_show(d):
     print(text)
 
 
-def cmd_recent(n=10):
-    posts = list(all_posts())[:n]
-    if not posts:
-        print("まだ post がありません")
-    for d, _, text in reversed(posts):  # newest ends up at the bottom
-        first, *more = text.strip("\n").splitlines()
-        print(f"{label(d)} {first}")
-        for line in more:
-            print(f"      {line}")
-
-
 def cmd_rm(limit):
     posts = list(all_posts())[:limit]
     if not posts:
@@ -241,14 +230,12 @@ def cmd_rm(limit):
 
 def main():
     cmd, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
-    if cmd == "":
-        cmd_recent()
-    elif cmd == "add":
+    if cmd == "add":
         text = " ".join(rest)
         if not text.strip() and not sys.stdin.isatty():
             text = sys.stdin.read()
         cmd_add(text)
-    elif cmd in ("list", "ls"):
+    elif cmd in ("", "list", "ls"):
         cmd_list(int(rest[0]) if rest and rest[0].isdigit() else 30)
     elif cmd == "rm":
         cmd_rm(int(rest[0]) if rest and rest[0].isdigit() else 10)
