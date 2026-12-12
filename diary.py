@@ -10,6 +10,7 @@
     python diary.py list [件数]     日記の一覧(新しい順)
     python diary.py search 単語     全日記からキーワード検索
     python diary.py show 日付       内容をシェルに表示
+    python diary.py add 文章        今日の日記に「HH:MM 文章」を1行追記(文章が無ければ標準入力)
     python diary.py path [日付]     ファイルのパスを表示
 
 書く画面の終了: シェルに戻って Enter (または Ctrl+C)。
@@ -285,6 +286,18 @@ def cmd_search(word):
         print("見つかりません")
 
 
+def cmd_add(text):
+    text = text.strip("\n")
+    if not text.strip():
+        raise SystemExit("使い方: diary.py add 文章   (または echo 文章 | diary.py add)")
+    d = date.today().isoformat()
+    old = read_entry(d)
+    if old and not old.endswith("\n"):
+        old += "\n"
+    write_entry(d, old + datetime.now().strftime("%H:%M ") + text + "\n")
+    print(f"追記しました [{d}] {first_line(text, 40)}")
+
+
 def cmd_show(d):
     text = read_entry(d)
     if not text:
@@ -294,6 +307,10 @@ def cmd_show(d):
 
 
 def main():
+    # add は文章が「-」で始まっても受け取れるよう、argparseを通さず先に処理する
+    if len(sys.argv) > 1 and sys.argv[1] == "add":
+        text = " ".join(sys.argv[2:])
+        return cmd_add(text if text.strip() else (sys.stdin.read() if not sys.stdin.isatty() else ""))
     ap = argparse.ArgumentParser(
         description="a-Shell向け日記アプリ。例: diary.py / diary.py y / diary.py list / diary.py search 旅行",
     )
