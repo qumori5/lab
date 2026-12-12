@@ -24,6 +24,14 @@ from datetime import datetime, timedelta
 
 FILE = ""  # set by configure()
 WARN_HOURS = 3.0
+# watch screen; every key can be set in ~/.ttrc
+WATCH = {"clock_color": "default", "bar_color": "cyan",
+         "watch_size": 2, "bar_blocks": 30, "bar_height": 1}
+# name -> 256-color number (a number 0-255 can be given instead)
+COLORS = {"default": None, "white": 255, "gray": 244, "red": 196, "orange": 208,
+          "brown": 130, "yellow": 220, "lime": 118, "green": 34, "teal": 30,
+          "cyan": 51, "sky": 117, "blue": 33, "navy": 19, "purple": 129,
+          "magenta": 201, "pink": 213}
 FMT = "%Y-%m-%dT%H:%M:%S"
 COMMANDS = {"on", "start", "off", "end", "stop", "status", "ls", "stats", "rm", "edit"}
 
@@ -36,7 +44,7 @@ def die(msg):
 
 
 def read_config():
-    """key = value lines from ~/.ttrc (per device). Keys: file, warn_hours."""
+    """key = value lines from ~/.ttrc (per device). Keys: file, warn_hours and those in WATCH."""
     path = os.path.expanduser(os.environ.get("TT_CONFIG", "~/.ttrc"))
     conf = {}
     if not os.path.exists(path):
@@ -49,7 +57,7 @@ def read_config():
             k, sep, v = line.partition("=")
             k, v = k.strip(), v.strip()
             # a typo must not silently send the log somewhere else
-            if not sep or k not in ("file", "warn_hours") or not v:
+            if not sep or k not in ("file", "warn_hours", *WATCH) or not v:
                 die(f"bad config: {path} line {n}")
             conf[k] = v
     return conf
@@ -65,6 +73,16 @@ def configure():
         WARN_HOURS = float(v)
     except ValueError:
         die(f"bad warn_hours: {v}")
+    for k in ("clock_color", "bar_color"):
+        v = conf.get(k, WATCH[k]).lower()
+        if v not in COLORS and not (re.fullmatch(r"[0-9]{1,3}", v) and int(v) < 256):
+            die(f"bad {k}: {v}  (0-255 | {' '.join(COLORS)})")
+        WATCH[k] = v
+    for k, top in (("watch_size", 3), ("bar_blocks", 120), ("bar_height", 5)):
+        v = str(conf.get(k, WATCH[k]))
+        if not (re.fullmatch(r"[0-9]{1,3}", v) and 1 <= int(v) <= top):
+            die(f"bad {k}: {v}  (1-{top})")
+        WATCH[k] = int(v)
     # e.g. a synced folder that is gone or not yet granted: do not show an empty log
     if not os.path.isdir(os.path.dirname(FILE) or "."):
         die(f"no such folder for log: {FILE}")
@@ -370,7 +388,7 @@ DIGITS = {
 
 
 LAP = timedelta(hours=1)  # full width of the bar without a goal
-LAP_COLORS = ("36", "35")  # cyan, magenta
+SIZES = {1: (1, 1), 2: (2, 1), 3: (4, 2)}  # watch_size -> (width, height) scale
 
 
 def parse_goal(s):
@@ -389,13 +407,13 @@ def clock(td):
     return f"{h}:{m:02d}:{s:02d}"
 
 
-def big(text, scale):
-    """Render text with DIGITS; scale 2 doubles the width."""
+def big(text, sx, sy=1):
+    """Render text with DIGITS, each dot sx columns wide and sy rows tall."""
     rows = ["", "", "", "", ""]
     for ch in text:
         for i, part in enumerate(DIGITS[ch]):
-            rows[i] += "".join(c * scale for c in part) + " " * scale
-    return [r.rstrip() for r in rows]
+            rows[i] += "".join(c * sx for c in part) + " " * sx
+    return [r.rstrip() for r in rows for _ in range(sy)]
 
 
 def width_of(text):
@@ -413,45 +431,50 @@ def clip(text, cols):
     return text + "…"
 
 
-def watch_frame(r, ref, cols, color=False):
+def block_bar(ratio, width, cols):
+    """(filled, empty) parts of a bar of separate blocks, about as wide as width."""
+    n = WATCH["bar_blocks"]
+    done = int(n * min(max(ratio, 0), 1))
+    w = max(1, (width + 1) // n - 1)
+    if n * (w + 1) - 1 < cols:  # blocks with a space between them
+        full, empty, gap = "█" * w, "░" * w, " "
+    else:  # narrow window: one column each; the glyph leaves its own gap
+        full, empty, gap = "▋", "░", ""
+        n, done = min(n, cols - 1), min(n, cols - 1) * done // n
+    head = gap.join([full] * done)
+    tail = gap.join([empty] * (n - done))
+    return head + (gap if head and tail else ""), tail
+
+
+def watch_frame(r, ref, cols, color=False, height=24):
     """Lines of one screen. r is the running row or None."""
-    def paint(txt, code):
-        return f"\033[{code}m{txt}\033[0m" if color and code and txt else txt
+    def paint(txt, name):
+        n = COLORS.get(name, name)
+        return f"\033[38;5;{n}m{txt}\033[0m" if color and n is not None and txt else txt
 
     if not r:
         return ["", "--   idle", "", clip("start with: tt <text>", cols)]
     el = ref - r[0]
     goal = timedelta(minutes=r[3]) if r[3] else None
-    for scale in (2, 1):
-        digits = big(clock(el), scale)
-        if max(map(width_of, digits)) < cols:
+    other = WATCH["bar_height"] + (4 if goal else 3)  # lines besides the digits
+    for size in range(WATCH["watch_size"], 0, -1):  # shrink until it fits
+        digits = big(clock(el), *SIZES[size])
+        if max(map(width_of, digits)) < cols and len(digits) + other < height:
             break
-    else:  # too narrow for big digits
+    else:  # too small for big digits
         digits = [clock(el)]
-    # full bar = the goal, or one hour without a goal (then each lap paints
-    # over the previous one in the other color)
-    if goal:
-        ratio = el / goal
-        code = "31" if ratio >= 1 else "33" if ratio >= 0.8 else "32"
-        rest = None
-    else:
-        lap, into = divmod(max(el, timedelta()), LAP)
-        ratio = into / LAP
-        code = LAP_COLORS[lap % 2]
-        rest = LAP_COLORS[(lap - 1) % 2] if lap else None
-    width = max(map(width_of, digits))
-    cut = int(width * min(ratio, 1))
-    empty = ("█" if rest else "░") * (width - cut)
+    # full bar = the goal, or one hour without a goal (then it starts over)
+    ratio = el / goal if goal else (max(el, timedelta()) % LAP) / LAP
+    head, tail = block_bar(ratio, max(map(width_of, digits)), cols)
     out = [clip(f"on   {hhmm(r[0])}-  {r[2]}", cols), ""]
-    out += digits
-    out += ["", paint("█" * cut, code) + paint(empty, rest)]
+    out += [paint(x, WATCH["clock_color"]) for x in digits]
+    out.append("")
+    out += [paint(head, WATCH["bar_color"]) + tail] * WATCH["bar_height"]
     if not goal:
         return out
     left = goal - el
-    over = left.total_seconds() < 0
-    note = f"over +{clock(-left)}" if over else f"left {clock(left)}"
-    line = clip(f"goal {dur(goal)}  {note}  {int(ratio * 100)}%", cols)
-    out.append(paint(line, code) if over else line)
+    note = f"over +{clock(-left)}" if left.total_seconds() < 0 else f"left {clock(left)}"
+    out.append(clip(f"goal {dur(goal)}  {note}  {int(el / goal * 100)}%", cols))
     return out
 
 
@@ -470,9 +493,10 @@ def watch():
     prev = []
     try:
         while True:
-            cols = max(shutil.get_terminal_size((80, 24)).columns, 2)
+            size = shutil.get_terminal_size((80, 24))
+            cols = max(size.columns, 2)
             # quiet: a warning every second would break the redraw
-            lines = watch_frame(running(load(quiet=True)), now(), cols, True)
+            lines = watch_frame(running(load(quiet=True)), now(), cols, True, size.lines)
             up = f"\033[{screen_rows(prev, cols)}A" if prev else ""
             out.write("\r" + up + "\033[J" + "\n".join(lines) + "\n")
             out.flush()
@@ -566,6 +590,14 @@ config ~/.ttrc (optional, per device):
   file = ~/Dropbox/codes/tt/tt.tsv   log file (default ~/.tt.tsv)
   warn_hours = 3                     warn after this many hours
   TT_FILE and TT_WARN_HOURS override it.
+  watch screen (tt -w):
+  bar_color = cyan                   color of the bar
+  clock_color = default              color of the digits
+    colors: default white gray red orange brown yellow lime green teal
+            cyan sky blue navy purple magenta pink, or 0-255
+  watch_size = 2                     digits: 1 small, 2 medium, 3 large
+  bar_blocks = 30                    blocks in the bar (30 = 2 min each in 1h)
+  bar_height = 1                     lines of the bar (1-5)
 """
 
 HELP_JP = """tt - ターミナル用の作業ログ
@@ -614,6 +646,14 @@ stats のオプション:
   file = ~/Dropbox/codes/tt/tt.tsv   記録ファイル (既定 ~/.tt.tsv)
   warn_hours = 3                     警告を出すまでの時間
   環境変数 TT_FILE, TT_WARN_HOURS があれば、そちらが優先。
+  表示 (tt -w) の設定:
+  bar_color = cyan                   バーの色
+  clock_color = default              数字の色
+    色: default white gray red orange brown yellow lime green teal
+        cyan sky blue navy purple magenta pink、または 0-255
+  watch_size = 2                     数字の大きさ: 1 小, 2 中, 3 大
+  bar_blocks = 30                    ブロックの数 (30 なら 60 分で 1 個 2 分)
+  bar_height = 1                     バーの行数 (1-5)
 """
 
 

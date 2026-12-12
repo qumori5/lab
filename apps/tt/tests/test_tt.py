@@ -1,12 +1,8 @@
-import importlib.machinery
-import importlib.util
 import os
-import re
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta
 
 TT = os.path.join(os.path.dirname(__file__), "..", "tt")
 
@@ -94,34 +90,26 @@ class TestTT(unittest.TestCase):
         self.assertFalse(os.path.exists(self.file))
         self.run_tt("09:00", "on", code=1)
 
-    def test_watch_bar_matches_clock_width(self):
-        loader = importlib.machinery.SourceFileLoader("tt_mod", TT)
-        spec = importlib.util.spec_from_loader("tt_mod", loader)
-        tt = importlib.util.module_from_spec(spec)
-        loader.exec_module(tt)
-        start = datetime(2026, 12, 11, 9, 0)
+    def test_watch_blocks_fill(self):
+        self.run_tt("09:00", "a")
+        for now, done in (("09:00", 0), ("09:30", 15), ("09:59", 29), ("10:00", 0)):
+            out, _ = self.run_tt(now, "-w", extra={"TT_WARN_HOURS": "9"})
+            bar = out.splitlines()[-1].split(" ")
+            self.assertEqual(len(bar), 30)
+            self.assertEqual(bar.count("█"), done, now)
 
-        def frame(minutes, goal=None):
-            r = [start, None, "a", goal]
-            return tt.watch_frame(r, start + timedelta(minutes=minutes), 80, True)
-
-        def row(minutes, goal=None):  # the bar under the digits
-            return frame(minutes, goal)[8]
-
-        def colored(line, code):
-            return sum(len(x) for x in re.findall(f"\\033\\[{code}m([^\\033]*)", line))
-
-        digits = frame(30)[2:7]
-        self.assertNotIn("\033", "".join(digits))  # the clock itself is plain
-        full = tt.width_of(row(30))
-        self.assertEqual(full, max(map(tt.width_of, digits)))
-        self.assertEqual(colored(row(30), "36"), full // 2)
-        self.assertEqual(colored(row(0), "36"), 0)
-        over = row(75)  # second lap: magenta over cyan
-        self.assertEqual(colored(over, "35"), tt.width_of(over) // 4)
-        self.assertEqual(colored(over, "35") + colored(over, "36"), tt.width_of(over))
-        self.assertEqual(colored(row(12, 24), "32"), tt.width_of(row(12, 24)) // 2)
-        self.assertEqual(colored(row(30, 24), "31"), tt.width_of(row(30, 24)))
+    def test_watch_config(self):
+        self.write_config("bar_blocks = 20\nbar_height = 2\nwatch_size = 3\nbar_color = orange\n")
+        self.run_tt("09:00", "a")
+        out, _ = self.run_tt("09:30", "-w")
+        lines = out.splitlines()
+        self.assertEqual(lines[-1], lines[-2])
+        self.assertEqual(lines[-1].count("█") / lines[-1].count("░"), 1)
+        self.assertNotIn("\033", out)  # no color codes when piped
+        for bad in ("bar_color = plaid", "bar_color = 256", "watch_size = 4", "bar_blocks = 0"):
+            self.write_config(bad + "\n")
+            _, err = self.run_tt("09:30", "-w", code=1)
+            self.assertIn("bad ", err)
 
     def test_watch_is_a_task_name(self):
         out, _ = self.run_tt("09:00", "watch")
