@@ -19,7 +19,7 @@ import re
 import sys
 import threading
 import webbrowser
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -93,32 +93,42 @@ def snippet(text, q=None, n=60):
 
 # ---------------------------------------------------------------- pages
 CSS = """
+:root{--bg:#fff;--fg:#111;--mute:#666;--line:#ddd;--btn:#f3f3f3;--bd:#999;--ac:#111;--acfg:#fff;--red:#b00020}
+@media(prefers-color-scheme:dark){:root{--bg:#121212;--fg:#e8e8e8;--mute:#999;--line:#333;
+ --btn:#262626;--bd:#555;--ac:#e8e8e8;--acfg:#111;--red:#ff6b81}}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
-body{font-family:-apple-system,"Hiragino Sans",sans-serif;font-size:18px;
- line-height:1.6;color:#111;background:#fff;-webkit-text-size-adjust:100%}
-header{display:flex;align-items:center;gap:8px;padding:8px 12px;
- border-bottom:1px solid #ddd;position:sticky;top:0;background:#fff;z-index:1}
-header h1{font-size:18px;margin:0;flex:1;font-weight:600}
-a.btn,button{font:inherit;font-size:17px;min-height:48px;min-width:48px;padding:0 16px;
- border:1px solid #888;border-radius:10px;background:#f3f3f3;color:#111;
- text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
-button.primary{background:#111;color:#fff;border-color:#111}
-button.danger{color:#b00020;border-color:#b00020}
-main{padding:12px}
-textarea{width:100%;height:calc(100vh - 150px);height:calc(100dvh - 150px);
- font:inherit;font-size:18px;line-height:1.7;padding:12px;border:1px solid #ccc;
- border-radius:10px;resize:none}
-.bar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid #ddd}
-.bar #st{flex:1;color:#666;font-size:15px}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;
+ font-family:-apple-system,"Hiragino Sans",sans-serif;font-size:18px;line-height:1.6;
+ color:var(--fg);background:var(--bg);-webkit-text-size-adjust:100%}
+header{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0;flex:1;font-weight:600;text-align:center;white-space:nowrap}
+header h1.l{text-align:left;padding-left:4px}
+a.btn,button{font:inherit;font-size:17px;min-height:44px;min-width:44px;padding:0 12px;
+ border:1px solid var(--bd);border-radius:10px;background:var(--btn);color:var(--fg);
+ text-decoration:none;display:inline-flex;align-items:center;justify-content:center;
+ white-space:nowrap;-webkit-tap-highlight-color:transparent}
+a.btn.off{visibility:hidden}
+button.primary{background:var(--ac);color:var(--acfg);border-color:var(--ac)}
+button.danger{color:var(--red);border-color:var(--red)}
+main{padding:12px;flex:1;overflow:auto}
+#t{flex:1;width:100%;min-height:0;border:0;outline:0;resize:none;border-radius:0;
+ padding:14px 16px;background:var(--bg);color:var(--fg);font-family:inherit;
+ font-size:var(--fs,18px);line-height:1.8;-webkit-appearance:none}
+#t.mono{font-family:ui-monospace,Menlo,"Hiragino Sans",monospace}
+.stat{padding:2px 14px;font-size:13px;color:var(--mute);border-top:1px solid var(--line);
+ display:flex;justify-content:space-between}
+.bar{display:flex;gap:6px;padding:4px 8px 6px;align-items:center}
+.tools{flex:1;display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tools button{flex:none;padding:0 14px}
 form.search{display:flex;gap:8px;margin-bottom:12px}
-form.search input{flex:1;min-width:0;font:inherit;font-size:18px;padding:0 12px;
- min-height:48px;border:1px solid #888;border-radius:10px}
+form.search input{flex:1;min-width:0;font:inherit;font-size:18px;padding:0 12px;min-height:48px;
+ border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--fg)}
 ul{list-style:none;margin:0;padding:0}
-li a{display:block;padding:12px 4px;border-bottom:1px solid #eee;color:inherit;text-decoration:none}
+li a{display:block;padding:12px 4px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
 li .d{font-weight:600}
-li .s{color:#666;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.empty{color:#666;padding:16px 4px}
+li .s{color:var(--mute);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty{color:var(--mute);padding:16px 4px}
 """
 
 
@@ -126,6 +136,7 @@ def page(title, body, script=""):
     return (
         "<!doctype html><html lang=ja><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'>"
+        "<meta name=color-scheme content='light dark'>"
         f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>"
         f"{body}<script>{script}</script></body></html>"
     )
@@ -147,45 +158,108 @@ async function quitApp(b){
 }
 """
 
-
-def editor_page(d):
-    text = read_entry(d)
-    today = date.today().isoformat()
-    label = f"{d}（{weekday(d)}）" + ("　今日" if d == today else "")
-    body = f"""
-<header><h1>{html.escape(label)}</h1>
-<a class=btn href="/list">一覧</a><button class=danger onclick="quitApp(this)">終了</button></header>
-<main><textarea id=t autocapitalize=off autocomplete=off spellcheck=false
- placeholder="今日のできごとを書く…">{html.escape(text)}</textarea></main>
-<div class=bar><span id=st>読み込み済み</span>
-<button class=primary id=save>保存</button></div>"""
-    js = (
-        QUIT_JS
-        + """
-const DATE=%s,t=document.getElementById('t'),st=document.getElementById('st');
-let last=t.value,timer=null,inflight=Promise.resolve();
-function setSt(s){st.textContent=s}
+EDITOR_JS = r"""
+const DATE=__DATE__,t=document.getElementById('t'),st=document.getElementById('st'),cnt=document.getElementById('cnt');
+let last=t.value,timer=null,inflight=Promise.resolve(),state='読み込み済み';
+function render(){st.textContent=state;cnt.textContent=[...t.value].length+'字'}
+function setSt(s){state=s;render()}
 function save(ka){
- const v=t.value; if(v===last) {setSt('保存済み');return inflight}
+ const v=t.value; if(v===last){setSt('保存済み');return inflight}
  setSt('保存中…');
  inflight=inflight.then(()=>fetch('/api/save',{method:'POST',keepalive:ka===true,
   headers:{'Content-Type':'application/json','X-Diary':'1'},
   body:JSON.stringify({date:DATE,text:v})}))
- .then(r=>{if(!r.ok)return r.text().then(m=>{throw new Error(r.status+' '+m)});last=v;setSt(t.value===v?'保存済み '+new Date().toLocaleTimeString():'未保存…')})
+ .then(r=>{if(!r.ok)return r.text().then(m=>{throw new Error(r.status+' '+m)});last=v;
+  setSt(t.value===v?'保存済み '+(d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'))(new Date()):'未保存')})
  .catch(e=>setSt('⚠ 保存失敗: '+(e&&e.message||e)));
  return inflight;
 }
 window.__flush=()=>{clearTimeout(timer);return save()};
-t.addEventListener('input',()=>{setSt('未保存…');clearTimeout(timer);timer=setTimeout(save,1500)});
-document.getElementById('save').onclick=()=>{clearTimeout(timer);save()};
+t.addEventListener('input',()=>{setSt('未保存');clearTimeout(timer);timer=setTimeout(save,1500)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)window.__flush()});
 window.addEventListener('pagehide',()=>{clearTimeout(timer);save(true)});
-document.querySelector('a.btn').addEventListener('click',e=>{
- e.preventDefault();const h=e.currentTarget.href;window.__flush().then(()=>location.href=h)});
+document.querySelectorAll('a.nav').forEach(a=>a.addEventListener('click',e=>{
+ e.preventDefault();const h=a.href;window.__flush().then(()=>location.href=h)}));
+
+/* キーボード表示中も画面からはみ出さないようにする */
+function fit(){const v=window.visualViewport;if(v){document.body.style.height=v.height+'px';window.scrollTo(0,0)}}
+if(window.visualViewport){visualViewport.addEventListener('resize',fit);visualViewport.addEventListener('scroll',fit);fit()}
+
+/* 文字サイズ・書体(端末に記憶) */
+let fs=+localStorage.getItem('fs')||18;
+function applyFs(){fs=Math.max(14,Math.min(32,fs));t.style.setProperty('--fs',fs+'px');localStorage.setItem('fs',fs)}
+function applyMono(){t.classList.toggle('mono',localStorage.getItem('mono')==='1')}
+applyFs();applyMono();
+
+/* ツールバー: ボタンを押してもキーボードを閉じない */
+function ins(x){t.focus({preventScroll:true});document.execCommand('insertText',false,x)}
+function lineStart(){return t.value.lastIndexOf('\n',t.selectionStart-1)+1}
+function prefix(p){
+ t.focus({preventScroll:true});const pos=t.selectionStart,ls=lineStart();
+ if(t.value.startsWith(p,ls)){t.setSelectionRange(ls,ls+p.length);document.execCommand('delete');t.setSelectionRange(pos-p.length,pos-p.length)}
+ else{t.setSelectionRange(ls,ls);document.execCommand('insertText',false,p);t.setSelectionRange(pos+p.length,pos+p.length)}
+}
+const ACT={
+ undo:()=>{t.focus({preventScroll:true});document.execCommand('undo')},
+ redo:()=>{t.focus({preventScroll:true});document.execCommand('redo')},
+ time:()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');ins(p(d.getHours())+':'+p(d.getMinutes())+' ')},
+ bullet:()=>prefix('- '),
+ head:()=>prefix('## '),
+ smaller:()=>{fs-=1;applyFs()},
+ bigger:()=>{fs+=1;applyFs()},
+ mono:()=>{localStorage.setItem('mono',localStorage.getItem('mono')==='1'?'0':'1');applyMono()},
+ save:()=>{clearTimeout(timer);save()}
+};
+document.querySelectorAll('[data-a]').forEach(b=>{
+ b.addEventListener('mousedown',e=>e.preventDefault());
+ b.addEventListener('click',()=>ACT[b.dataset.a]());
+});
+
+/* Enterで箇条書き・番号を自動継続(空の項目でEnterなら解除) */
+t.addEventListener('beforeinput',e=>{
+ if(e.inputType!=='insertLineBreak'||e.isComposing)return;
+ const pos=t.selectionStart,ls=lineStart(),line=t.value.slice(ls,pos);
+ const m=line.match(/^(\s*)(-|\*|・|\d+[.)])\s+(.*)$/);
+ if(!m||t.selectionStart!==t.selectionEnd)return;
+ e.preventDefault();
+ if(m[3]===''){t.setSelectionRange(ls,pos);document.execCommand('delete');return}
+ let mk=m[2];const n=mk.match(/^(\d+)([.)])$/);if(n)mk=(+n[1]+1)+n[2];
+ document.execCommand('insertText',false,'\n'+m[1]+mk+' ');
+});
+
+render();
+t.focus({preventScroll:true});t.setSelectionRange(t.value.length,t.value.length);t.scrollTop=t.scrollHeight;
 """
-        % json.dumps(d)
-    )
-    return page(d, body, js)
+
+
+def editor_page(d):
+    text = read_entry(d)
+    today = date.today()
+    dt = datetime.strptime(d, "%Y-%m-%d").date()
+    short = f"{dt.month}/{dt.day}（{weekday(d)}）"
+    if dt.year != today.year:
+        short = f"{dt.year}/{short}"
+    if dt == today:
+        short += "今日"
+    prev_d = (dt - timedelta(days=1)).isoformat()
+    next_d = (dt + timedelta(days=1)).isoformat()
+    next_cls = "btn nav" + ("" if dt < today else " off")
+    tools = [
+        ("undo", "↶"), ("redo", "↷"), ("time", "🕒 時刻"), ("bullet", "・ 箇条書き"),
+        ("head", "# 見出し"), ("smaller", "A−"), ("bigger", "A＋"), ("mono", "等幅"),
+    ]
+    tool_html = "".join(f'<button data-a="{a}">{label}</button>' for a, label in tools)
+    body = f"""
+<header><a class="btn nav" href="/d/{prev_d}" aria-label=前日>‹</a>
+<h1>{html.escape(short)}</h1>
+<a class="{next_cls}" href="/d/{next_d}" aria-label=翌日>›</a>
+<a class="btn nav" href="/list">一覧</a></header>
+<textarea id=t autocapitalize=off autocomplete=off autocorrect=off spellcheck=false
+ placeholder="ここに書く…">{html.escape(text)}</textarea>
+<div class=stat><span id=st></span><span id=cnt></span></div>
+<div class=bar><div class=tools>{tool_html}</div>
+<button class=primary data-a=save>保存</button></div>"""
+    return page(d, body, EDITOR_JS.replace("__DATE__", json.dumps(d)))
 
 
 def list_page(q):
@@ -201,7 +275,7 @@ def list_page(q):
         )
     today = date.today().isoformat()
     body = f"""
-<header><h1>日記一覧</h1><a class=btn href="/d/{today}">今日</a>
+<header><h1 class=l>日記一覧</h1><a class=btn href="/d/{today}">今日</a>
 <button class=danger onclick="quitApp(this)">終了</button></header>
 <main><form class=search action=/list method=get>
 <input type=search name=q value="{html.escape(q, quote=True)}" placeholder="キーワード検索">
