@@ -45,20 +45,54 @@ class TestTT(unittest.TestCase):
         self.assertEqual(out, "off  09:00-10:30  1h30m  a\n")
         self.run_tt("20:00", "stop", code=1)
 
-    def test_watch_frame_and_goal(self):
+    def test_watch_without_goal_has_no_bar(self):
         self.run_tt("09:00", "資料")
-        out, _ = self.run_tt("09:12", "watch", "--goal", "24m")
+        out, _ = self.run_tt("09:12", "-w")
         self.assertIn("資料", out)
+        self.assertNotIn("%", out)
+        self.assertNotIn("goal", out)
+        self.run_tt("09:30", "stop")
+        out, _ = self.run_tt("09:31", "-w")
+        self.assertIn("idle", out)
+
+    def test_start_with_goal_and_watch(self):
+        out, _ = self.run_tt("09:00", "資料", "-g", "24", "-w")
+        self.assertTrue(out.startswith("on   09:00  資料  (goal 24m)\n"))
+        self.assertIn("0%", out)
+        out, _ = self.run_tt("09:12", "-w")
         self.assertIn("50%", out)
         self.assertIn("left 0:12:00", out)
-        out, _ = self.run_tt("09:30", "watch", "--goal", "1h30m")
-        self.assertIn("33%", out)
-        out, _ = self.run_tt("09:30", "watch", "--goal", "25")
+        out, _ = self.run_tt("09:29", "-w")
         self.assertIn("over +0:05:00", out)
-        self.run_tt("09:30", "watch", "--goal", "x", code=1)
-        self.run_tt("09:30", "stop")
-        out, _ = self.run_tt("09:31", "watch")
-        self.assertIn("idle", out)
+
+    def test_goal_set_change_remove_on_running_task(self):
+        self.run_tt("09:00", "a")
+        out, _ = self.run_tt("09:10", "-g", "40")
+        self.assertEqual(out, "on   09:00-  10m  a  (goal 40m)\n")
+        out, _ = self.run_tt("09:10", "-g", "1h30m", "-w")
+        self.assertIn("goal 1h30m  left 1:20:00", out)
+        out, _ = self.run_tt("09:10", "-g", "0")
+        self.assertEqual(out, "on   09:00-  10m  a\n")
+        with open(self.file, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "2026-12-11T09:00:00\t\ta\n")
+
+    def test_goal_is_kept_after_stop_and_ls(self):
+        self.run_tt("09:00", "-g", "25", "a")
+        self.run_tt("09:10", "off")
+        with open(self.file, encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith("\ta\t25\n"))
+        out, _ = self.run_tt("09:10", "ls")
+        self.assertIn("-- 1 task  10m", out)
+
+    def test_goal_errors(self):
+        self.run_tt("09:00", "-g", "25", code=1)          # not running
+        self.run_tt("09:00", "a", "-g", "x", code=1)
+        self.assertFalse(os.path.exists(self.file))
+        self.run_tt("09:00", "on", code=1)
+
+    def test_watch_is_a_task_name(self):
+        out, _ = self.run_tt("09:00", "watch")
+        self.assertEqual(out, "on   09:00  watch\n")
 
     def test_warn_when_long(self):
         self.run_tt("09:00", "a")

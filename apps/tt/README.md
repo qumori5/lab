@@ -33,7 +33,8 @@ Requires Python 3.8+.
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
 | `tt rm` | delete the latest task. asks first, `-y` skips |
-| `tt watch [--goal 25m]` | keep a big elapsed time and a progress bar on screen (refreshed every second; `q`, `Esc` or `Ctrl-C` quits). bar is full at `--goal` (default 60m), turns yellow at 80% and red when over |
+| `tt -w` | watch: keep a big elapsed time on screen (refreshed every second; `q`, `Esc` or `Ctrl-C` quits, the task keeps running). `tt <text> -w` starts and watches |
+| `tt -g 25` | set / change the goal of the running task, in minutes (`1h30m` works too, `0` removes). `tt <text> -g 25` starts with one. the watch screen then shows a progress bar: yellow at 80%, red when over |
 | `tt edit` | open the log in `$EDITOR` |
 | `tt -h` | help (`tt -h jp` for Japanese) |
 
@@ -98,6 +99,8 @@ If the running task has been on for more than 3 hours, `tt` and `tt ls` print a
 2026-12-11T14:32:00	2026-12-11T15:10:00	メール返信
 2026-12-11T15:10:00		資料作成          <- empty end = running
 ```
+
+A task with a goal has a 4th column: the goal in minutes.
 
 Works with `grep`, `awk`, `sort`, and git.
 

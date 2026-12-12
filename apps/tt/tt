@@ -8,7 +8,8 @@
   tt stats [words]      count and total time per day / week / month / name
   tt rm                 delete the latest task, asks first
   tt edit               open the log in $EDITOR
-  tt watch [--goal 25m] big elapsed time + progress bar, stays on screen
+  tt -w                 watch: big elapsed time, stays on screen
+  tt -g 25              set a goal (minutes) on the running task
   tt -h                 help (Japanese)
 """
 import argparse
@@ -18,12 +19,13 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from datetime import datetime, timedelta
 
 FILE = ""  # set by configure()
 WARN_HOURS = 3.0
 FMT = "%Y-%m-%dT%H:%M:%S"
-COMMANDS = {"on", "start", "off", "end", "stop", "status", "ls", "stats", "rm", "edit", "watch"}
+COMMANDS = {"on", "start", "off", "end", "stop", "status", "ls", "stats", "rm", "edit"}
 
 
 # ---- helpers -------------------------------------------------------------
@@ -111,7 +113,7 @@ def parse_date(s, ref):
     die(f"bad date: {s}  (today | MM-DD | YYYY-MM-DD)")
 
 
-def load():
+def load(quiet=False):
     rows = []
     if not os.path.exists(FILE):
         return rows
@@ -124,17 +126,22 @@ def load():
             try:
                 s = datetime.strptime(p[0], FMT)
                 e = datetime.strptime(p[1], FMT) if p[1] else None
-                rows.append([s, e, "\t".join(p[2:])])
+                goal = None  # optional 4th column
+                if len(p) > 3 and re.fullmatch(r"[0-9]+", p[-1]):
+                    goal = int(p.pop()) or None
+                rows.append([s, e, "\t".join(p[2:]), goal])
             except (ValueError, IndexError):
-                print(f"warn  skip line {n}", file=sys.stderr)
+                if not quiet:
+                    print(f"warn  skip line {n}", file=sys.stderr)
     return rows
 
 
 def save(rows):
     tmp = FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        for s, e, t in rows:
-            f.write(f"{s.strftime(FMT)}\t{e.strftime(FMT) if e else ''}\t{t}\n")
+        for s, e, t, g in rows:
+            tail = f"\t{g}" if g else ""
+            f.write(f"{s.strftime(FMT)}\t{e.strftime(FMT) if e else ''}\t{t}{tail}\n")
     os.replace(tmp, FILE)
 
 
@@ -154,10 +161,35 @@ def warn_long(rows, hint):
 
 # ---- commands ------------------------------------------------------------
 
+def goal_note(minutes):
+    return f"  (goal {dur(timedelta(minutes=minutes))})" if minutes else ""
+
+
+def status_line(r):
+    return f"on   {hhmm(r[0])}-  {dur(now() - r[0])}  {r[2]}{goal_note(r[3])}"
+
+
+def set_goal(minutes):
+    rows = load()
+    r = running(rows)
+    if not r:
+        die("not running")
+    r[3] = minutes or None
+    save(rows)
+    print(status_line(r))
+
+
 def cmd_start(a):
     text = " ".join(a.text).replace("\t", " ").strip()
-    if not text:
-        die("what are you doing?")
+    goal = parse_goal(a.goal) if a.goal is not None else None
+    if not text:  # "tt -g 30" / "tt -w": act on the running task
+        if a.at or (goal is None and not a.watch):
+            die("what are you doing?")
+        if goal is not None:
+            set_goal(goal)
+        if a.watch:
+            watch()
+        return
     t = parse_dt(a.at, now()) if a.at else now()
     rows = load()
     r = running(rows)
@@ -167,9 +199,11 @@ def cmd_start(a):
         r[1] = t
         if t - r[0] > timedelta(hours=WARN_HOURS):
             print(f"warn  last one ran {dur(t - r[0])}  (fix: tt edit)", file=sys.stderr)
-    rows.append([t, None, text])
+    rows.append([t, None, text, goal or None])
     save(rows)
-    print(f"on   {hhmm(t)}  {text}")
+    print(f"on   {hhmm(t)}  {text}{goal_note(goal)}")
+    if a.watch:
+        watch()
 
 
 def cmd_stop(a):
@@ -190,7 +224,7 @@ def cmd_status(a):
     r = running(rows)
     warn_long(rows, "tt off --at HH:MM")
     if r:
-        print(f"on   {hhmm(r[0])}-  {dur(now() - r[0])}  {r[2]}")
+        print(status_line(r))
     else:
         print("--   idle")
 
@@ -201,7 +235,7 @@ def select(a, rows, ref):
     since = parse_date("today", ref) if a.today else (parse_date(a.since, ref) if a.since else None)
     until = parse_date(a.until, ref) + timedelta(days=1) if a.until else None
     items = []
-    for s, e, t in rows:
+    for s, e, t, _ in rows:
         if q and q not in t.lower():
             continue
         if since and s < since:
@@ -297,7 +331,7 @@ def cmd_rm(a):
     rows = load()
     if not rows:
         die("nothing to remove")
-    s, e, t = rows[-1]
+    s, e, t, _ = rows[-1]
     d = (e or now()) - s
     print(f"{s:%m-%d}  {hhmm(s) + '-' + (hhmm(e) if e else 'now'):<11}  {dur(d):>6}  {t}")
     if not a.yes:
@@ -318,7 +352,7 @@ def cmd_edit(a):
         open(FILE, "a").close()
     subprocess.call([os.environ.get("EDITOR", "vi"), FILE])
 
-# ---- watch: big clock + progress bar --------------------------------------
+# ---- watch: big clock (+ progress bar when the task has a goal) ------------
 
 DIGITS = {
     "0": ("███", "█ █", "█ █", "█ █", "███"),
@@ -336,14 +370,12 @@ DIGITS = {
 
 
 def parse_goal(s):
-    """25m, 1h, 1h30m, or bare minutes (90)."""
-    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m?)?", s.strip().lower())
-    if not s.strip() or not m or not (m.group(1) or m.group(2)):
-        die(f"bad goal: {s}  (25m | 1h | 1h30m)")
-    mins = int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
-    if mins <= 0:
-        die(f"bad goal: {s}  (must be > 0)")
-    return timedelta(minutes=mins)
+    """Minutes: 25, 25m, 1h, 1h30m. 0 means no goal."""
+    s = s.strip().lower()
+    m = re.fullmatch(r"(?:([0-9]+)h)?(?:([0-9]+)m?)?", s)
+    if not s or not m:
+        die(f"bad goal: {s}  (25 | 1h | 1h30m | 0 to remove)")
+    return int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
 
 
 def clock(td):
@@ -362,51 +394,79 @@ def big(text, scale):
     return [r.rstrip() for r in rows]
 
 
-def watch_frame(r, ref, goal, cols, color=False):
+def width_of(text):
+    """Terminal columns, ignoring color codes. CJK characters take two."""
+    text = re.sub("\033\\[[0-9;]*m", "", text)
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def clip(text, cols):
+    """Cut plain text so that it never wraps."""
+    if width_of(text) < cols:
+        return text
+    while text and width_of(text) > cols - 2:
+        text = text[:-1]
+    return text + "…"
+
+
+def watch_frame(r, ref, cols, color=False):
     """Lines of one screen. r is the running row or None."""
     def paint(txt, code):
-        return f"\033[{code}m{txt}\033[0m" if color and txt else txt
+        return f"\033[{code}m{txt}\033[0m" if color and code and txt else txt
 
     if not r:
-        return ["", "--   idle", "", "start with: tt <text>"]
+        return ["", "--   idle", "", clip("start with: tt <text>", cols)]
     el = ref - r[0]
-    ratio = el / goal
-    scale = 2 if cols >= 50 else 1
-    code = "31" if ratio >= 1 else "33" if ratio >= 0.8 else "32"
-    out = [f"on   {hhmm(r[0])}-  {r[2]}", ""]
-    out += [paint(x, code) for x in big(clock(el), scale)]
+    goal = timedelta(minutes=r[3]) if r[3] else None
+    ratio = el / goal if goal else 0
+    code = None
+    if goal:
+        code = "31" if ratio >= 1 else "33" if ratio >= 0.8 else "32"
+    for scale in (2, 1):
+        digits = big(clock(el), scale)
+        if max(map(width_of, digits)) < cols:
+            break
+    else:  # too narrow for big digits
+        digits = [clock(el)]
+    out = [clip(f"on   {hhmm(r[0])}-  {r[2]}", cols), ""]
+    out += [paint(x, code) for x in digits]
+    if not goal:
+        return out
     out.append("")
-    width = max(10, min(cols - 12, 60))
+    width = max(1, min(cols - 12, 60))
     filled = min(width, int(width * ratio))
     bar = "█" * filled + "░" * (width - filled)
-    pct = f"{int(ratio * 100)}%"
-    out.append(f"{paint(bar, code)}  {pct}")
+    out.append(f"{paint(bar, code)}  {int(ratio * 100)}%")
     left = goal - el
     if left.total_seconds() >= 0:
-        out.append(f"goal {dur(goal)}  left {clock(left)}")
+        out.append(clip(f"goal {dur(goal)}  left {clock(left)}", cols))
     else:
-        out.append(paint(f"goal {dur(goal)}  over +{clock(-left)}", code))
+        out.append(paint(clip(f"goal {dur(goal)}  over +{clock(-left)}", cols), code))
     return out
 
 
-def cmd_watch(a):
-    goal = parse_goal(a.goal)
+def screen_rows(lines, cols):
+    """Rows the lines occupy now; they re-wrap if the window got narrower."""
+    return sum(max(1, -(-width_of(x) // cols)) for x in lines)
+
+
+def watch():
     if not sys.stdout.isatty():  # piped / tests: one frame, no screen control
-        r = running(load())
-        print("\n".join(watch_frame(r, now(), goal, 80)))
+        print("\n".join(watch_frame(running(load()), now(), 80)))
         return
     out = sys.stdout
     keys = KeyReader()
     out.write("\033[?25l")  # hide cursor; draw in place, no alt screen
-    prev = 0
+    prev = []
     try:
         while True:
-            cols, _ = shutil.get_terminal_size((80, 24))
-            lines = watch_frame(running(load()), now(), goal, cols, True)
-            up = f"\033[{prev}A" if prev else ""
+            cols = max(shutil.get_terminal_size((80, 24)).columns, 2)
+            # quiet: a warning every second would break the redraw
+            lines = watch_frame(running(load(quiet=True)), now(), cols, True)
+            up = f"\033[{screen_rows(prev, cols)}A" if prev else ""
             out.write("\r" + up + "\033[J" + "\n".join(lines) + "\n")
             out.flush()
-            prev = len(lines)
+            prev = lines
             if keys.wait(1 - (time.time() % 1)):  # tick on the second
                 break
     except KeyboardInterrupt:
@@ -462,7 +522,11 @@ usage:
   tt ls [words]         list / search, summary of all matches
   tt stats [words]      count and total time
   tt rm                 delete the latest task, asks first
-  tt watch [--goal 25m] keep a big elapsed time + progress bar on screen (q / Esc / Ctrl-C quits)
+  tt -w                 keep a big elapsed time on screen (q / Esc / Ctrl-C quits)
+  tt <text> -w          start and watch
+  tt <text> -g 25       start with a goal in minutes (25 | 1h30m)
+  tt -g 40              set / change the goal of the running task (0 removes)
+                        with a goal, the watch screen shows a progress bar
   tt -h                 this help
   tt -h jp              help in Japanese
 
@@ -503,7 +567,11 @@ HELP_JP = """tt - ターミナル用の作業ログ
   tt ls [語]            一覧・検索 (最終行は一致した全件の合計)
   tt stats [語]         件数と合計時間の集計
   tt rm                 最新のタスクを削除 (確認あり)
-  tt watch [--goal 25m] 経過時間とプログレスバーを大きく出し続ける (q / Esc / Ctrl-C で終了)
+  tt -w                 経過時間を大きく出し続ける (q / Esc / Ctrl-C で終了)
+  tt <内容> -w          開始して、そのまま表示
+  tt <内容> -g 25       目標を付けて開始 (単位は分。1h30m も可)
+  tt -g 40              計測中のタスクの目標を設定・変更 (0 で解除)
+                        目標があると、表示にプログレスバーが出る
   tt -h                 英語のヘルプ
   tt -h jp              このヘルプ
 
@@ -544,8 +612,10 @@ def build():
     sub = p.add_subparsers(dest="cmd")
 
     s = sub.add_parser("on", aliases=["start"], help="start a task (tt <text> works too)")
-    s.add_argument("text", nargs="+")
+    s.add_argument("text", nargs="*")
     s.add_argument("--at", metavar="TIME", help="start time: HH:MM | MM-DD HH:MM")
+    s.add_argument("-g", "--goal", metavar="MIN", help="goal: 25 | 1h30m (0 removes)")
+    s.add_argument("-w", "--watch", action="store_true", help="keep the elapsed time on screen")
     s.set_defaults(fn=cmd_start)
 
     s = sub.add_parser("off", aliases=["end", "stop"], help="stop the running task")
@@ -579,11 +649,6 @@ def build():
     s = sub.add_parser("rm", help="delete the latest task")
     s.add_argument("-y", "--yes", action="store_true", help="do not ask")
     s.set_defaults(fn=cmd_rm)
-
-    s = sub.add_parser("watch", help="big elapsed time + progress bar, refreshed every second")
-    s.add_argument("--goal", default="60m", metavar="TIME",
-                   help="bar is full at this length: 25m | 1h30m (default 60m)")
-    s.set_defaults(fn=cmd_watch)
 
     s = sub.add_parser("edit", help="open the log in $EDITOR")
     s.set_defaults(fn=cmd_edit)
