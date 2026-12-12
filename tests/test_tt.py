@@ -76,6 +76,17 @@ class TestTT(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 2)
         self.assertIn("-- 2 tasks  2h00m  avg 1h00m  (showing 1)", out)
 
+    def test_ls_oldest_first_keeps_newest_n(self):
+        for h, w in [("09:00", "a"), ("10:00", "b"), ("11:00", "c")]:
+            self.run_tt(h, w)
+        self.run_tt("12:00", "stop")
+        out, _ = self.run_tt("12:00", "ls", "-n", "2")
+        rows = out.splitlines()[:2]
+        self.assertTrue(rows[0].endswith("b") and rows[1].endswith("c"))
+        out, _ = self.run_tt("12:00", "ls", "-n", "2", "-r")
+        rows = out.splitlines()[:2]
+        self.assertTrue(rows[0].endswith("c") and rows[1].endswith("b"))
+
     def test_sort_by_dur(self):
         self.run_tt("09:00", "short")
         self.run_tt("09:10", "long")

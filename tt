@@ -226,13 +226,20 @@ def cmd_ls(a):
     ref = now()
     items = select(a, rows, ref)
 
-    # default direction: start desc, dur desc, name asc; -r flips
+    # default direction: start asc (oldest first, latest at the bottom),
+    # dur desc, name asc; -r flips. With -n, start sort keeps the newest N rows.
     keys = {"start": (lambda x: x[0], True), "dur": (lambda x: x[3], True),
             "name": (lambda x: x[2].lower(), False)}
     key, desc = keys[a.sort]
-    items.sort(key=key, reverse=desc != a.reverse)
+    if a.sort == "start":
+        shown = sorted(items, key=key, reverse=True)[:a.n]  # newest N
+        if not a.reverse:
+            shown.reverse()
+    else:
+        items.sort(key=key, reverse=desc != a.reverse)
+        shown = items[:a.n]
 
-    for s, e, t, d in items[:a.n]:
+    for s, e, t, d in shown:
         end = hhmm(e) if e else "now"
         print(f"{s:%m-%d}  {hhmm(s) + '-' + end:<11}  {dur(d):>6}  {t}")
     print(summary(items, len(items), a.n))
@@ -569,7 +576,7 @@ def build():
     s.add_argument("--until", metavar="DATE")
     s.set_defaults(fn=cmd_stats)
 
-    s = sub.add_parser("rm", help="delete the Nth newest task (1 = latest, same order as ls)")
+    s = sub.add_parser("rm", help="delete the Nth newest task (1 = latest)")
     s.add_argument("n", nargs="?", type=int, default=1)
     s.add_argument("-y", "--yes", action="store_true", help="do not ask")
     s.set_defaults(fn=cmd_rm)

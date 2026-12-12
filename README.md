@@ -10,8 +10,8 @@ $ tt off
 off  14:32-15:10  38m  メール返信
 
 $ tt ls メール
-12-11  14:32-15:10     38m  メール返信
 12-11  09:10-09:22     12m  メール確認
+12-11  14:32-15:10     38m  メール返信
 -- 2 tasks  50m  avg 25m
 ```
 
@@ -32,7 +32,7 @@ Requires Python 3.8+.
 | `tt` | status |
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
-| `tt rm [N]` | delete the Nth newest task (default: latest). asks first, `-y` skips |
+| `tt rm [N]` | delete the Nth newest task (default: latest, counted from the newest). asks first, `-y` skips |
 | `tt watch [--goal 25m]` | keep a big elapsed time and a progress bar on screen (refreshed every second; `q`, `Esc` or `Ctrl-C` quits). bar is full at `--goal` (default 60m), turns yellow at 80% and red when over |
 | `tt edit` | open the log in `$EDITOR` |
 | `tt -h` | help (`tt -h jp` for Japanese) |
@@ -53,9 +53,10 @@ Time formats: `HH:MM` (today; yesterday if still ahead), `MM-DD HH:MM`, `YYYY-MM
 ### ls
 
 ```
-tt ls                       # last 10
+tt ls                       # last 10, oldest first (latest at the bottom)
 tt ls mail -n 30            # search, show 30 rows
 tt ls -s dur                # sort: start (default) | dur | name
+tt ls -r                    # newest first
 tt ls -s name -r            # reverse
 tt ls --today
 tt ls --since 12-01 --until 12-10
