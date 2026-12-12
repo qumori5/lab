@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""diary.py - a-Shell(iPhone)向け 日記ツール。標準ライブラリのみ・1ファイル。
+"""jn - a-Shell(iPhone)向け 日記ツール。標準ライブラリのみ・1ファイル。
 
-    python diary.py add 文章        今日の日記に「HH:MM 文章」を1行追記
+    jn add 文章        今日の日記に「HH:MM 文章」を1行追記
                                     (文章が無ければ標準入力から。ショートカットからも使える)
-    python diary.py list [件数]     日記の一覧(新しい順)
-    python diary.py search 単語     全日記からキーワード検索
-    python diary.py show [日付]     内容をシェルに表示(省略で今日)
-    python diary.py path [日付]     ファイルのパスを表示
+    jn list [件数]     日記の一覧(新しい順)
+    jn search 単語     全日記からキーワード検索
+    jn show [日付]     内容をシェルに表示(省略で今日)
+    jn path [日付]     ファイルのパスを表示
 
 日付: 2026-12-01 / 12-01 / 12/1 / 20261201 / today(t) / yesterday(y) / -3(3日前)
 
 保存先: ~/Dropbox/codes/diary/YYYY-MM-DD.md (UTF-8)。tt と同じ Dropbox の下。
-  変更するには ~/.diaryrc (端末ごと) に  dir = ~/Dropbox/xxx/diary  と書く。
-  環境変数 DIARY_DIR があればそちらが優先。親フォルダが無いときはエラーにする
+  変更するには ~/.jnrc (端末ごと) に  dir = ~/Dropbox/xxx/diary  と書く。
+  環境変数 JN_DIR があればそちらが優先。親フォルダが無いときはエラーにする
   (Dropbox が未接続のまま、端末内に別の日記ができるのを防ぐため)。
 長く書くときは、そのファイルを任意のテキストエディタで直接編集してよい。
 """
@@ -25,8 +25,8 @@ from pathlib import Path
 
 
 def read_rc():
-    """~/.diaryrc の `dir = パス` を読む (DIARY_CONFIG で場所を変更可)。"""
-    rc = Path(os.path.expanduser(os.environ.get("DIARY_CONFIG", "~/.diaryrc")))
+    """~/.jnrc の `dir = パス` を読む (JN_CONFIG で場所を変更可)。"""
+    rc = Path(os.path.expanduser(os.environ.get("JN_CONFIG", "~/.jnrc")))
     if not rc.exists():
         return None
     for n, line in enumerate(rc.read_text(encoding="utf-8-sig").splitlines(), 1):
@@ -41,14 +41,14 @@ def read_rc():
 
 
 def diary_dir():
-    v = os.environ.get("DIARY_DIR") or read_rc() or "~/Dropbox/codes/diary"
+    v = os.environ.get("JN_DIR") or read_rc() or "~/Dropbox/codes/diary"
     d = Path(os.path.expanduser(v))
     if not d.parent.is_dir():  # 同期フォルダが無い/未許可のとき、空の日記を見せない
         raise SystemExit(f"err  no such folder for diary: {d.parent}")
     return d
 
 
-DIARY_DIR = diary_dir()
+JN_DIR = diary_dir()
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 WEEK = "月火水木金土日"
 
@@ -65,7 +65,7 @@ def valid_date(s):
 
 
 def path_for(d):
-    return DIARY_DIR / (d + ".md")
+    return JN_DIR / (d + ".md")
 
 
 def read_entry(d):
@@ -76,7 +76,7 @@ def read_entry(d):
 
 
 def write_entry(d, text):
-    DIARY_DIR.mkdir(exist_ok=True)
+    JN_DIR.mkdir(exist_ok=True)
     p = path_for(d)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8", newline="")
@@ -84,9 +84,9 @@ def write_entry(d, text):
 
 
 def list_dates():
-    if not DIARY_DIR.is_dir():
+    if not JN_DIR.is_dir():
         return []
-    return sorted((p.stem for p in DIARY_DIR.glob("*.md") if valid_date(p.stem)), reverse=True)
+    return sorted((p.stem for p in JN_DIR.glob("*.md") if valid_date(p.stem)), reverse=True)
 
 
 def weekday(d):
@@ -126,7 +126,7 @@ def first_line(text, n=50):
 def cmd_add(text):
     text = text.strip("\n")
     if not text.strip():
-        raise SystemExit("使い方: diary.py add 文章   (または echo 文章 | diary.py add)")
+        raise SystemExit("使い方: jn add 文章   (または echo 文章 | jn add)")
     d = date.today().isoformat()
     old = read_entry(d)
     if old and not old.endswith("\n"):
@@ -143,7 +143,7 @@ def cmd_list(limit):
         text = read_entry(d)
         print(f"{d}（{weekday(d)}） {len(text):>5}字  {first_line(text)}")
     if len(dates) > limit:
-        print(f"… 他 {len(dates) - limit} 件 (python diary.py list 100 で増やせます)")
+        print(f"… 他 {len(dates) - limit} 件 (jn list 100 で増やせます)")
 
 
 def cmd_search(word):
@@ -176,7 +176,7 @@ def main():
         cmd_list(int(rest[0]) if rest and rest[0].isdigit() else 30)
     elif cmd in ("search", "grep", "s"):
         if not rest:
-            raise SystemExit("使い方: diary.py search 単語")
+            raise SystemExit("使い方: jn search 単語")
         cmd_search(" ".join(rest))
     elif cmd in ("show", "cat"):
         cmd_show(parse_date(rest[0] if rest else ""))
