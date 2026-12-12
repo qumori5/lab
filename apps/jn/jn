@@ -169,14 +169,6 @@ def label(d):
     return d[5:] if d[:4] == str(date.today().year) else d
 
 
-def one_line(d, text):
-    """One post as 'body  date time'. The file itself keeps 'HH:MM body'."""
-    text = text.strip()
-    m = POST_RE.match(text)
-    time, body = (text[:5], text[m.end():]) if m else ("", text)
-    return f"{first_line(body)}  {label(d)} {time}".rstrip()
-
-
 def cmd_list(limit):
     posts = list(all_posts())
     if not posts:
@@ -184,7 +176,7 @@ def cmd_list(limit):
     if len(posts) > limit:  # older posts are cut off, so say so above the list
         print(f"… 他 {len(posts) - limit} 件 (jn list {len(posts)} で全件)")
     for d, _, text in reversed(posts[:limit]):  # newest ends up at the bottom
-        print(f"- {one_line(d, text)}")
+        print(f"{label(d)} {first_line(text)}")
 
 
 def cmd_search(word):
@@ -214,7 +206,7 @@ def cmd_rm(limit):
     for n in range(len(posts), 0, -1):  # 1 is the newest, shown at the bottom
         d, _, text = posts[n - 1]
         more = " …" if len(text.strip().splitlines()) > 1 else ""
-        print(f"{n}) {one_line(d, text)}{more}")
+        print(f"{n}) {label(d)} {first_line(text)}{more}")
     try:
         answer = input("消す番号 (Enter で中止): ").strip()
     except (EOFError, KeyboardInterrupt):
@@ -233,7 +225,7 @@ def cmd_rm(limit):
         write_entry(d, rest)
     else:
         path_for(d).unlink()
-    print(f"削除しました: {one_line(d, text)}")
+    print(f"削除しました: {label(d)} {first_line(text)}")
 
 
 def main():
