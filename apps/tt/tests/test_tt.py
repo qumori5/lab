@@ -1,8 +1,12 @@
+import importlib.machinery
+import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 
 TT = os.path.join(os.path.dirname(__file__), "..", "tt")
 
@@ -45,7 +49,7 @@ class TestTT(unittest.TestCase):
         self.assertEqual(out, "off  09:00-10:30  1h30m  a\n")
         self.run_tt("20:00", "stop", code=1)
 
-    def test_watch_without_goal_has_no_bar(self):
+    def test_watch_without_goal_has_no_goal_line(self):
         self.run_tt("09:00", "資料")
         out, _ = self.run_tt("09:12", "-w")
         self.assertIn("資料", out)
@@ -89,6 +93,29 @@ class TestTT(unittest.TestCase):
         self.run_tt("09:00", "a", "-g", "x", code=1)
         self.assertFalse(os.path.exists(self.file))
         self.run_tt("09:00", "on", code=1)
+
+    def test_watch_digits_fill_left_to_right(self):
+        loader = importlib.machinery.SourceFileLoader("tt_mod", TT)
+        spec = importlib.util.spec_from_loader("tt_mod", loader)
+        tt = importlib.util.module_from_spec(spec)
+        loader.exec_module(tt)
+        start = datetime(2026, 12, 11, 9, 0)
+
+        def row(minutes, goal=None):  # one row of the big digits
+            r = [start, None, "a", goal]
+            return tt.watch_frame(r, start + timedelta(minutes=minutes), 80, True)[2]
+
+        def colored(line, code):
+            return sum(len(x) for x in re.findall(f"\\033\\[{code}m([^\\033]*)", line))
+
+        full = tt.width_of(row(30))
+        self.assertEqual(colored(row(30), "36"), full // 2)
+        self.assertEqual(colored(row(0), "36"), 0)
+        over = row(75)  # second lap: magenta over cyan
+        self.assertEqual(colored(over, "35"), tt.width_of(over) // 4)
+        self.assertEqual(colored(over, "35") + colored(over, "36"), tt.width_of(over))
+        self.assertEqual(colored(row(12, 24), "32"), tt.width_of(row(12, 24)) // 2)
+        self.assertEqual(colored(row(30, 24), "31"), tt.width_of(row(30, 24)))
 
     def test_watch_is_a_task_name(self):
         out, _ = self.run_tt("09:00", "watch")
