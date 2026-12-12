@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """diary.py - a-Shell(iPhone)向け 日記アプリ。標準ライブラリのみ・1ファイル。
 
-使い方:
-    python diary.py            # サーバー起動 + 内蔵ブラウザ(またはPCのブラウザ)で開く
-    python diary.py --port 8765
-    python diary.py --no-open  # ブラウザを開かない
+ブラウザには「入力欄だけ」を出し、それ以外はシェルで操作します。
 
-保存先: ~/Documents/diary/YYYY-MM-DD.md (UTF-8)
-        環境変数 DIARY_DIR で変更可能。
+    python diary.py                 今日の日記を書く(内蔵ブラウザが開く)
+    python diary.py yesterday       昨日を書く   (y でも可)
+    python diary.py -3              3日前を書く
+    python diary.py 2026-12-01      日付を指定して書く (12-01 / 12/1 / 20261201 も可)
+    python diary.py list [件数]     日記の一覧(新しい順)
+    python diary.py search 単語     全日記からキーワード検索
+    python diary.py show 日付       内容をシェルに表示
+    python diary.py path [日付]     ファイルのパスを表示
 
-終了: 画面右上の「終了」ボタン、またはターミナルで Ctrl+C。
+書く画面の終了: シェルに戻って Enter (または Ctrl+C)。
+保存は自動(入力が止まると保存、画面を離れるときも保存)。
+保存先: ~/Documents/diary/YYYY-MM-DD.md (UTF-8)。環境変数 DIARY_DIR で変更可。
 """
 import argparse
 import html
@@ -22,15 +27,14 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlparse
 
 DIARY_DIR = Path(os.environ.get("DIARY_DIR") or (Path.home() / "Documents" / "diary"))
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_BODY = 5 * 1024 * 1024
 WEEK = "月火水木金土日"
 
-stop_event = threading.Event()
 write_lock = threading.Lock()
+TARGET_DATE = ""  # エディタで開いている日付(サーバー起動時に決まる)
 
 
 # ---------------------------------------------------------------- storage
@@ -59,8 +63,7 @@ def write_entry(d, text):
     p = path_for(d)
     with write_lock:
         if not text.strip():
-            # 空になったら(既存ファイルがあれば)削除、なければ何も作らない
-            if p.exists():
+            if p.exists():  # 空にしたらファイルも消す(空ファイルは作らない)
                 p.unlink()
             return
         DIARY_DIR.mkdir(parents=True, exist_ok=True)
@@ -72,233 +75,98 @@ def write_entry(d, text):
 def list_dates():
     if not DIARY_DIR.is_dir():
         return []
-    return sorted(
-        (p.stem for p in DIARY_DIR.glob("*.md") if valid_date(p.stem)), reverse=True
-    )
+    return sorted((p.stem for p in DIARY_DIR.glob("*.md") if valid_date(p.stem)), reverse=True)
 
 
 def weekday(d):
     return WEEK[datetime.strptime(d, "%Y-%m-%d").weekday()]
 
 
-def snippet(text, q=None, n=60):
-    flat = " ".join(text.split())
-    if q:
-        i = flat.lower().find(q.lower())
-        if i >= 0:
-            a = max(0, i - n // 3)
-            return ("…" if a else "") + flat[a : a + n]
-    return flat[:n]
-
-
-# ---------------------------------------------------------------- pages
-CSS = """
-:root{--bg:#fff;--fg:#111;--mute:#666;--line:#ddd;--btn:#f3f3f3;--bd:#999;--ac:#111;--acfg:#fff;--red:#b00020}
-@media(prefers-color-scheme:dark){:root{--bg:#121212;--fg:#e8e8e8;--mute:#999;--line:#333;
- --btn:#262626;--bd:#555;--ac:#e8e8e8;--acfg:#111;--red:#ff6b81}}
-*{box-sizing:border-box}
-html,body{margin:0;padding:0}
-body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;
- font-family:-apple-system,"Hiragino Sans",sans-serif;font-size:18px;line-height:1.6;
- color:var(--fg);background:var(--bg);-webkit-text-size-adjust:100%}
-header{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line)}
-header h1{font-size:17px;margin:0;flex:1;font-weight:600;text-align:center;white-space:nowrap}
-header h1.l{text-align:left;padding-left:4px}
-a.btn,button{font:inherit;font-size:17px;min-height:44px;min-width:44px;padding:0 12px;
- border:1px solid var(--bd);border-radius:10px;background:var(--btn);color:var(--fg);
- text-decoration:none;display:inline-flex;align-items:center;justify-content:center;
- white-space:nowrap;-webkit-tap-highlight-color:transparent}
-a.btn.off{visibility:hidden}
-button.primary{background:var(--ac);color:var(--acfg);border-color:var(--ac)}
-button.danger{color:var(--red);border-color:var(--red)}
-main{padding:12px;flex:1;overflow:auto}
-#t{flex:1;width:100%;min-height:0;border:0;outline:0;resize:none;border-radius:0;
- padding:14px 16px;background:var(--bg);color:var(--fg);font-family:inherit;
- font-size:var(--fs,18px);line-height:1.8;-webkit-appearance:none}
-#t.mono{font-family:ui-monospace,Menlo,"Hiragino Sans",monospace}
-.stat{padding:2px 14px;font-size:13px;color:var(--mute);border-top:1px solid var(--line);
- display:flex;justify-content:space-between}
-.bar{display:flex;gap:6px;padding:4px 8px 6px;align-items:center}
-.tools{flex:1;display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch}
-.tools button{flex:none;padding:0 14px}
-form.search{display:flex;gap:8px;margin-bottom:12px}
-form.search input{flex:1;min-width:0;font:inherit;font-size:18px;padding:0 12px;min-height:48px;
- border:1px solid var(--bd);border-radius:10px;background:var(--bg);color:var(--fg)}
-ul{list-style:none;margin:0;padding:0}
-li a{display:block;padding:12px 4px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
-li .d{font-weight:600}
-li .s{color:var(--mute);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.empty{color:var(--mute);padding:16px 4px}
-"""
-
-
-def page(title, body, script=""):
-    return (
-        "<!doctype html><html lang=ja><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'>"
-        "<meta name=color-scheme content='light dark'>"
-        f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>"
-        f"{body}<script>{script}</script></body></html>"
+def parse_date(spec):
+    """'' / today / yesterday / y / -N / YYYY-MM-DD / MM-DD / M/D / YYYYMMDD -> 'YYYY-MM-DD'"""
+    spec = (spec or "").strip().lower()
+    today = date.today()
+    if spec in ("", "today", "t"):
+        return today.isoformat()
+    if spec in ("yesterday", "y"):
+        return (today - timedelta(days=1)).isoformat()
+    if re.fullmatch(r"-\d+", spec):
+        return (today - timedelta(days=int(spec[1:]))).isoformat()
+    m = re.fullmatch(r"(?:(\d{4})[-/.]?)?(\d{1,2})[-/.](\d{1,2})", spec) or re.fullmatch(
+        r"(\d{4})(\d{2})(\d{2})", spec
     )
+    if m:
+        y, mo, d = m.groups()
+        try:
+            return date(int(y or today.year), int(mo), int(d)).isoformat()
+        except ValueError:
+            pass
+    raise SystemExit(f"日付を解釈できません: {spec!r}  (例: 2026-12-01, 12-01, yesterday, -3)")
 
 
-QUIT_JS = """
-let qTimer=null;
-async function quitApp(b){
- if(!b.dataset.armed){
-  b.dataset.armed='1';b.dataset.label=b.textContent;b.textContent='もう一度押す';
-  b.style.background='#b00020';b.style.color='#fff';
-  qTimer=setTimeout(()=>{delete b.dataset.armed;b.textContent=b.dataset.label;b.style.background='';b.style.color=''},3000);
-  return;
- }
- clearTimeout(qTimer);
- if(window.__flush) await window.__flush();
- try{await fetch('/api/quit',{method:'POST',headers:{'X-Diary':'1'}});}catch(e){}
- document.body.innerHTML='<main><p>終了しました。このページは閉じてかまいません。</p></main>';
-}
-"""
-
-EDITOR_JS = r"""
-const DATE=__DATE__,t=document.getElementById('t'),st=document.getElementById('st'),cnt=document.getElementById('cnt');
-let last=t.value,timer=null,inflight=Promise.resolve(),state='読み込み済み';
-function render(){st.textContent=state;cnt.textContent=[...t.value].length+'字'}
-function setSt(s){state=s;render()}
+# ---------------------------------------------------------------- editor page
+PAGE = """<!doctype html><html lang=ja><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name=color-scheme content="light dark"><title>__TITLE__</title><style>
+:root{--bg:#fff;--fg:#111;--mute:#888}
+@media(prefers-color-scheme:dark){:root{--bg:#121212;--fg:#e8e8e8;--mute:#777}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg)}
+body{height:100vh;height:100dvh;overflow:hidden;display:flex}
+#t{flex:1;width:100%;border:0;outline:0;resize:none;border-radius:0;-webkit-appearance:none;
+ background:var(--bg);color:var(--fg);font:18px/1.8 -apple-system,"Hiragino Sans",sans-serif;
+ padding:16px 18px;-webkit-text-size-adjust:100%}
+#t::placeholder{color:var(--mute)}
+#err{display:none;position:fixed;top:0;left:0;right:0;padding:8px 12px;background:#b00020;
+ color:#fff;font:14px/1.4 sans-serif;z-index:9}
+</style></head><body>
+<div id=err></div>
+<textarea id=t autocapitalize=off autocomplete=off autocorrect=off spellcheck=false
+ placeholder="…">__TEXT__</textarea>
+<script>
+const DATE=__DATE__,t=document.getElementById('t'),err=document.getElementById('err');
+let last=t.value,timer=null,inflight=Promise.resolve();
 function save(ka){
- const v=t.value; if(v===last){setSt('保存済み');return inflight}
- setSt('保存中…');
+ const v=t.value;if(v===last)return inflight;
  inflight=inflight.then(()=>fetch('/api/save',{method:'POST',keepalive:ka===true,
   headers:{'Content-Type':'application/json','X-Diary':'1'},
   body:JSON.stringify({date:DATE,text:v})}))
- .then(r=>{if(!r.ok)return r.text().then(m=>{throw new Error(r.status+' '+m)});last=v;
-  setSt(t.value===v?'保存済み '+(d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'))(new Date()):'未保存')})
- .catch(e=>setSt('⚠ 保存失敗: '+(e&&e.message||e)));
+ .then(r=>{if(!r.ok)return r.text().then(m=>{throw new Error(r.status+' '+m)});last=v;err.style.display='none'})
+ .catch(e=>{err.textContent='⚠ 保存できていません: '+(e&&e.message||e)+'（アプリは終了していませんか？）';err.style.display='block'});
  return inflight;
 }
-window.__flush=()=>{clearTimeout(timer);return save()};
-t.addEventListener('input',()=>{setSt('未保存');clearTimeout(timer);timer=setTimeout(save,1500)});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)window.__flush()});
+const flush=()=>{clearTimeout(timer);return save()};
+t.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(save,800)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
 window.addEventListener('pagehide',()=>{clearTimeout(timer);save(true)});
-document.querySelectorAll('a.nav').forEach(a=>a.addEventListener('click',e=>{
- e.preventDefault();const h=a.href;window.__flush().then(()=>location.href=h)}));
-
-/* キーボード表示中も画面からはみ出さないようにする */
+/* キーボード表示中も入力欄が画面内に収まるようにする */
 function fit(){const v=window.visualViewport;if(v){document.body.style.height=v.height+'px';window.scrollTo(0,0)}}
 if(window.visualViewport){visualViewport.addEventListener('resize',fit);visualViewport.addEventListener('scroll',fit);fit()}
-
-/* 文字サイズ・書体(端末に記憶) */
-let fs=+localStorage.getItem('fs')||18;
-function applyFs(){fs=Math.max(14,Math.min(32,fs));t.style.setProperty('--fs',fs+'px');localStorage.setItem('fs',fs)}
-function applyMono(){t.classList.toggle('mono',localStorage.getItem('mono')==='1')}
-applyFs();applyMono();
-
-/* ツールバー: ボタンを押してもキーボードを閉じない */
-function ins(x){t.focus({preventScroll:true});document.execCommand('insertText',false,x)}
-function lineStart(){return t.value.lastIndexOf('\n',t.selectionStart-1)+1}
-function prefix(p){
- t.focus({preventScroll:true});const pos=t.selectionStart,ls=lineStart();
- if(t.value.startsWith(p,ls)){t.setSelectionRange(ls,ls+p.length);document.execCommand('delete');t.setSelectionRange(pos-p.length,pos-p.length)}
- else{t.setSelectionRange(ls,ls);document.execCommand('insertText',false,p);t.setSelectionRange(pos+p.length,pos+p.length)}
-}
-const ACT={
- undo:()=>{t.focus({preventScroll:true});document.execCommand('undo')},
- redo:()=>{t.focus({preventScroll:true});document.execCommand('redo')},
- time:()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');ins(p(d.getHours())+':'+p(d.getMinutes())+' ')},
- bullet:()=>prefix('- '),
- head:()=>prefix('## '),
- smaller:()=>{fs-=1;applyFs()},
- bigger:()=>{fs+=1;applyFs()},
- mono:()=>{localStorage.setItem('mono',localStorage.getItem('mono')==='1'?'0':'1');applyMono()},
- save:()=>{clearTimeout(timer);save()}
-};
-document.querySelectorAll('[data-a]').forEach(b=>{
- b.addEventListener('mousedown',e=>e.preventDefault());
- b.addEventListener('click',()=>ACT[b.dataset.a]());
-});
-
-/* Enterで箇条書き・番号を自動継続(空の項目でEnterなら解除) */
-t.addEventListener('beforeinput',e=>{
- if(e.inputType!=='insertLineBreak'||e.isComposing)return;
- const pos=t.selectionStart,ls=lineStart(),line=t.value.slice(ls,pos);
- const m=line.match(/^(\s*)(-|\*|・|\d+[.)])\s+(.*)$/);
- if(!m||t.selectionStart!==t.selectionEnd)return;
- e.preventDefault();
- if(m[3]===''){t.setSelectionRange(ls,pos);document.execCommand('delete');return}
- let mk=m[2];const n=mk.match(/^(\d+)([.)])$/);if(n)mk=(+n[1]+1)+n[2];
- document.execCommand('insertText',false,'\n'+m[1]+mk+' ');
-});
-
-render();
 t.focus({preventScroll:true});t.setSelectionRange(t.value.length,t.value.length);t.scrollTop=t.scrollHeight;
-"""
+</script></body></html>"""
 
 
 def editor_page(d):
-    text = read_entry(d)
-    today = date.today()
-    dt = datetime.strptime(d, "%Y-%m-%d").date()
-    short = f"{dt.month}/{dt.day}（{weekday(d)}）"
-    if dt.year != today.year:
-        short = f"{dt.year}/{short}"
-    if dt == today:
-        short += "今日"
-    prev_d = (dt - timedelta(days=1)).isoformat()
-    next_d = (dt + timedelta(days=1)).isoformat()
-    next_cls = "btn nav" + ("" if dt < today else " off")
-    tools = [
-        ("undo", "↶"), ("redo", "↷"), ("time", "🕒 時刻"), ("bullet", "・ 箇条書き"),
-        ("head", "# 見出し"), ("smaller", "A−"), ("bigger", "A＋"), ("mono", "等幅"),
-    ]
-    tool_html = "".join(f'<button data-a="{a}">{label}</button>' for a, label in tools)
-    body = f"""
-<header><a class="btn nav" href="/d/{prev_d}" aria-label=前日>‹</a>
-<h1>{html.escape(short)}</h1>
-<a class="{next_cls}" href="/d/{next_d}" aria-label=翌日>›</a>
-<a class="btn nav" href="/list">一覧</a></header>
-<textarea id=t autocapitalize=off autocomplete=off autocorrect=off spellcheck=false
- placeholder="ここに書く…">{html.escape(text)}</textarea>
-<div class=stat><span id=st></span><span id=cnt></span></div>
-<div class=bar><div class=tools>{tool_html}</div>
-<button class=primary data-a=save>保存</button></div>"""
-    return page(d, body, EDITOR_JS.replace("__DATE__", json.dumps(d)))
-
-
-def list_page(q):
-    q = (q or "").strip()
-    rows = []
-    for d in list_dates():
-        text = read_entry(d)
-        if q and q.lower() not in text.lower():
-            continue
-        rows.append(
-            f'<li><a href="/d/{d}"><div class=d>{d}（{weekday(d)}）</div>'
-            f'<div class=s>{html.escape(snippet(text, q))}</div></a></li>'
-        )
-    today = date.today().isoformat()
-    body = f"""
-<header><h1 class=l>日記一覧</h1><a class=btn href="/d/{today}">今日</a>
-<button class=danger onclick="quitApp(this)">終了</button></header>
-<main><form class=search action=/list method=get>
-<input type=search name=q value="{html.escape(q, quote=True)}" placeholder="キーワード検索">
-<button class=primary type=submit>検索</button></form>
-{'<ul>' + ''.join(rows) + '</ul>' if rows else '<div class=empty>' + ('見つかりません' if q else 'まだ日記がありません') + '</div>'}
-</main>"""
-    return page("日記一覧", body, QUIT_JS)
+    return (
+        PAGE.replace("__TITLE__", html.escape(d))
+        .replace("__DATE__", json.dumps(d))
+        .replace("__TEXT__", html.escape(read_entry(d)))
+    )
 
 
 # ---------------------------------------------------------------- server
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Diary/1.0"
+    server_version = "Diary/2.0"
 
-    def log_message(self, fmt, *args):  # 静かに
+    def log_message(self, fmt, *args):
         pass
 
-    def _host_ok(self):
-        # DNS rebinding対策: localhost系のHostのみ許可
+    def _host_ok(self):  # DNS rebinding対策
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
         return host in ("localhost", "127.0.0.1", "::1")
 
     def _send(self, code, body, ctype="text/html; charset=utf-8"):
-        data = body.encode("utf-8") if isinstance(body, str) else body
+        data = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -307,55 +175,42 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _json(self, code, obj):
-        self._send(code, json.dumps(obj), "application/json")
+        self._send(code, json.dumps(obj, ensure_ascii=False), "application/json")
 
     def do_GET(self):
         if not self._host_ok():
             return self._send(403, "forbidden", "text/plain")
-        u = urlparse(self.path)
-        if u.path == "/":
-            self.send_response(302)
-            self.send_header("Location", "/d/" + date.today().isoformat())
-            self.end_headers()
-        elif u.path.startswith("/d/") and valid_date(u.path[3:]):
-            self._send(200, editor_page(u.path[3:]))
-        elif u.path == "/list":
-            q = parse_qs(u.query).get("q", [""])[0]
-            self._send(200, list_page(q))
+        if self.path.split("?")[0] == "/":
+            self._send(200, editor_page(TARGET_DATE))
         else:
             self._send(404, "not found", "text/plain")
 
     def do_POST(self):
-        # X-Diaryヘッダ必須(他サイトからの単純なPOSTを拒否)
+        # 他サイトからの書き込みを防ぐ(Host確認 + 独自ヘッダ必須)
         if not self._host_ok() or self.headers.get("X-Diary") != "1":
             return self._json(403, {"ok": False})
-        u = urlparse(self.path)
-        if u.path == "/api/quit":
-            self._json(200, {"ok": True})
-            stop_event.set()
-            return
-        if u.path == "/api/save":
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-                if n > MAX_BODY:
-                    return self._json(413, {"ok": False})
-                obj = json.loads(self.rfile.read(n).decode("utf-8"))
-                d, text = obj["date"], obj["text"]
-                if not valid_date(d) or not isinstance(text, str):
-                    raise ValueError
-                write_entry(d, text)
-            except (ValueError, KeyError, TypeError) as e:
-                return self._json(400, {"ok": False, "error": "bad request: %r" % e})
-            except Exception as e:  # OSErrorなど: ターミナルにも出す
-                import traceback
-                traceback.print_exc()
-                return self._json(500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
-            return self._json(200, {"ok": True})
-        self._json(404, {"ok": False})
+        if self.path != "/api/save":
+            return self._json(404, {"ok": False})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                return self._json(413, {"ok": False})
+            obj = json.loads(self.rfile.read(n).decode("utf-8"))
+            d, text = obj["date"], obj["text"]
+            if d != TARGET_DATE or not isinstance(text, str):
+                raise ValueError("date mismatch")
+            write_entry(d, text)
+        except (ValueError, KeyError, TypeError) as e:
+            return self._json(400, {"ok": False, "error": "bad request: %r" % e})
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            return self._json(500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
+        self._json(200, {"ok": True})
 
 
 def make_server(port):
-    # 指定ポートが埋まっていたら次の数ポートを試し、最後は空きポートを自動割当
     for p in [port + i for i in range(10)] + [0]:
         try:
             return ThreadingHTTPServer(("127.0.0.1", p), Handler)
@@ -365,42 +220,99 @@ def make_server(port):
 
 
 def open_browser(url):
-    """a-Shellなら内蔵ブラウザ、それ以外は通常のブラウザで開く。"""
+    """a-Shellなら内蔵ブラウザ(サーバーは別スレッドなのでos.systemで呼んでもブロックされない)。
+    それ以外の環境では通常のブラウザ。"""
     if sys.platform == "ios" or os.path.exists("/private/var/mobile"):
-        # サーバーは別スレッドで動いているので、ここでos.systemを呼んでもブロックされない
-        if os.system(f"internalbrowser {url}") == 0:
-            return "internalbrowser"
-    if webbrowser.open(url):
-        return "webbrowser"
-    return None
+        if os.system(f'internalbrowser "{url}"') == 0:
+            return True
+    return bool(webbrowser.open(url))
 
 
-def main():
-    ap = argparse.ArgumentParser(description="a-Shell向け日記アプリ")
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--no-open", action="store_true", help="ブラウザを開かない")
-    args = ap.parse_args()
-
-    srv = make_server(args.port)
+def cmd_edit(d, port, no_open):
+    global TARGET_DATE
+    TARGET_DATE = d
+    srv = make_server(port)
     url = f"http://localhost:{srv.server_address[1]}/"
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print(f"日記フォルダ: {DIARY_DIR}")
-    print(f"起動しました: {url}")
-    print("終了: 画面の「終了」ボタン または Ctrl+C")
-
-    if not args.no_open:
-        how = open_browser(url)
-        if how is None:
-            print("ブラウザを自動で開けませんでした。上のURLを開いてください。")
-
+    print(f"{d}（{weekday(d)}）を開きます  {path_for(d)}")
+    print(f"  {url}")
+    if not no_open and not open_browser(url):
+        print("ブラウザを自動で開けませんでした。上のURLを開いてください。")
+    print("終わったらここに戻って Enter（または Ctrl+C）で終了")
     try:
-        while not stop_event.wait(0.5):
-            pass
-    except KeyboardInterrupt:
-        print("\nCtrl+C で終了します")
+        if sys.stdin.isatty():
+            input()
+        else:
+            threading.Event().wait()
+    except (KeyboardInterrupt, EOFError):
+        pass
     srv.shutdown()
     srv.server_close()
     print("終了しました")
+
+
+# ---------------------------------------------------------------- shell commands
+def first_line(text, n=50):
+    for line in text.splitlines():
+        if line.strip():
+            return line.strip()[:n]
+    return ""
+
+
+def cmd_list(limit):
+    dates = list_dates()
+    if not dates:
+        print("まだ日記がありません")
+    for d in dates[:limit]:
+        text = read_entry(d)
+        print(f"{d}（{weekday(d)}） {len(text):>5}字  {first_line(text)}")
+    if len(dates) > limit:
+        print(f"… 他 {len(dates) - limit} 件 (python diary.py list 100 で増やせます)")
+
+
+def cmd_search(word):
+    hits = 0
+    for d in list_dates():
+        for i, line in enumerate(read_entry(d).splitlines(), 1):
+            if word.lower() in line.lower():
+                print(f"{d}:{i}: {line.strip()[:80]}")
+                hits += 1
+    if not hits:
+        print("見つかりません")
+
+
+def cmd_show(d):
+    text = read_entry(d)
+    if not text:
+        raise SystemExit(f"{d} の日記はありません")
+    print(f"# {d}（{weekday(d)}）\n")
+    print(text)
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="a-Shell向け日記アプリ。例: diary.py / diary.py y / diary.py list / diary.py search 旅行",
+    )
+    ap.add_argument("args", nargs="*", help="日付 | list [N] | search 単語 | show 日付 | path [日付]")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-open", action="store_true", help="ブラウザを開かない")
+    a = ap.parse_args()
+    cmd, rest = (a.args[0], a.args[1:]) if a.args else ("", [])
+
+    if cmd in ("list", "ls"):
+        cmd_list(int(rest[0]) if rest and rest[0].isdigit() else 30)
+    elif cmd in ("search", "grep", "s"):
+        if not rest:
+            raise SystemExit("使い方: diary.py search 単語")
+        cmd_search(" ".join(rest))
+    elif cmd in ("show", "cat"):
+        cmd_show(parse_date(rest[0] if rest else ""))
+    elif cmd == "path":
+        print(path_for(parse_date(rest[0] if rest else "")))
+    else:
+        if cmd == "edit":
+            cmd, rest = (rest[0] if rest else ""), rest[1:]
+        cmd_edit(parse_date(cmd), a.port, a.no_open)
 
 
 if __name__ == "__main__":
