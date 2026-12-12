@@ -94,21 +94,27 @@ class TestTT(unittest.TestCase):
         self.assertFalse(os.path.exists(self.file))
         self.run_tt("09:00", "on", code=1)
 
-    def test_watch_digits_fill_left_to_right(self):
+    def test_watch_bar_matches_clock_width(self):
         loader = importlib.machinery.SourceFileLoader("tt_mod", TT)
         spec = importlib.util.spec_from_loader("tt_mod", loader)
         tt = importlib.util.module_from_spec(spec)
         loader.exec_module(tt)
         start = datetime(2026, 12, 11, 9, 0)
 
-        def row(minutes, goal=None):  # one row of the big digits
+        def frame(minutes, goal=None):
             r = [start, None, "a", goal]
-            return tt.watch_frame(r, start + timedelta(minutes=minutes), 80, True)[2]
+            return tt.watch_frame(r, start + timedelta(minutes=minutes), 80, True)
+
+        def row(minutes, goal=None):  # the bar under the digits
+            return frame(minutes, goal)[8]
 
         def colored(line, code):
             return sum(len(x) for x in re.findall(f"\\033\\[{code}m([^\\033]*)", line))
 
+        digits = frame(30)[2:7]
+        self.assertNotIn("\033", "".join(digits))  # the clock itself is plain
         full = tt.width_of(row(30))
+        self.assertEqual(full, max(map(tt.width_of, digits)))
         self.assertEqual(colored(row(30), "36"), full // 2)
         self.assertEqual(colored(row(0), "36"), 0)
         over = row(75)  # second lap: magenta over cyan

@@ -33,8 +33,8 @@ Requires Python 3.8+.
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
 | `tt rm` | delete the latest task. asks first, `-y` skips |
-| `tt -w` | watch: keep a big elapsed time on screen (refreshed every second; the digits fill with color from left to right, one lap per hour, cyan then magenta; `q`, `Esc` or `Ctrl-C` quits, the task keeps running). `tt <text> -w` starts and watches |
-| `tt -g 25` | set / change the goal of the running task, in minutes (`1h30m` works too, `0` removes). `tt <text> -g 25` starts with one. the full width of the digits is then the goal: green, yellow at 80%, red when over |
+| `tt -w` | watch: keep a big elapsed time on screen (refreshed every second; a bar as wide as the digits fills once per hour, cyan then magenta; `q`, `Esc` or `Ctrl-C` quits, the task keeps running). `tt <text> -w` starts and watches |
+| `tt -g 25` | set / change the goal of the running task, in minutes (`1h30m` works too, `0` removes). `tt <text> -g 25` starts with one. the full bar is then the goal: green, yellow at 80%, red when over |
 | `tt edit` | open the log in `$EDITOR` |
 | `tt -h` | help (`tt -h jp` for Japanese) |
 

@@ -352,7 +352,7 @@ def cmd_edit(a):
         open(FILE, "a").close()
     subprocess.call([os.environ.get("EDITOR", "vi"), FILE])
 
-# ---- watch: big clock that fills with color from left to right -------------
+# ---- watch: big clock + a progress bar as wide as the clock ----------------
 
 DIGITS = {
     "0": ("███", "█ █", "█ █", "█ █", "███"),
@@ -369,7 +369,7 @@ DIGITS = {
 }
 
 
-LAP = timedelta(hours=1)  # full width of the clock without a goal
+LAP = timedelta(hours=1)  # full width of the bar without a goal
 LAP_COLORS = ("36", "35")  # cyan, magenta
 
 
@@ -428,8 +428,8 @@ def watch_frame(r, ref, cols, color=False):
             break
     else:  # too narrow for big digits
         digits = [clock(el)]
-    # the clock is the progress bar: left edge to right edge is the goal,
-    # or one hour without a goal (then each lap paints over the previous one)
+    # full bar = the goal, or one hour without a goal (then each lap paints
+    # over the previous one in the other color)
     if goal:
         ratio = el / goal
         code = "31" if ratio >= 1 else "33" if ratio >= 0.8 else "32"
@@ -439,12 +439,14 @@ def watch_frame(r, ref, cols, color=False):
         ratio = into / LAP
         code = LAP_COLORS[lap % 2]
         rest = LAP_COLORS[(lap - 1) % 2] if lap else None
-    cut = int(max(map(width_of, digits)) * min(ratio, 1))
+    width = max(map(width_of, digits))
+    cut = int(width * min(ratio, 1))
+    empty = ("█" if rest else "░") * (width - cut)
     out = [clip(f"on   {hhmm(r[0])}-  {r[2]}", cols), ""]
-    out += [paint(x[:cut], code) + paint(x[cut:], rest) for x in digits]
+    out += digits
+    out += ["", paint("█" * cut, code) + paint(empty, rest)]
     if not goal:
         return out
-    out.append("")
     left = goal - el
     over = left.total_seconds() < 0
     note = f"over +{clock(-left)}" if over else f"left {clock(left)}"
@@ -531,11 +533,11 @@ usage:
   tt stats [words]      count and total time
   tt rm                 delete the latest task, asks first
   tt -w                 keep a big elapsed time on screen (q / Esc / Ctrl-C quits)
-                        it fills with color from left to right in 60 minutes
+                        the bar under it fills in 60 minutes
   tt <text> -w          start and watch
   tt <text> -g 25       start with a goal in minutes (25 | 1h30m)
   tt -g 40              set / change the goal of the running task (0 removes)
-                        with a goal, the full width is the goal instead
+                        with a goal, the full bar is the goal instead
   tt -h                 this help
   tt -h jp              help in Japanese
 
@@ -577,11 +579,11 @@ HELP_JP = """tt - ターミナル用の作業ログ
   tt stats [語]         件数と合計時間の集計
   tt rm                 最新のタスクを削除 (確認あり)
   tt -w                 経過時間を大きく出し続ける (q / Esc / Ctrl-C で終了)
-                        数字が左から色づき、60 分で右端まで届く
+                        数字の下のバーは 60 分で右端まで届く
   tt <内容> -w          開始して、そのまま表示
   tt <内容> -g 25       目標を付けて開始 (単位は分。1h30m も可)
   tt -g 40              計測中のタスクの目標を設定・変更 (0 で解除)
-                        目標があると、右端までが目標の時間になる
+                        目標があると、バーの右端が目標の時間になる
   tt -h                 英語のヘルプ
   tt -h jp              このヘルプ
 
