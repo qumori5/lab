@@ -132,8 +132,15 @@ def page(title, body, script=""):
 
 
 QUIT_JS = """
-async function quitApp(){
- if(!confirm('日記アプリを終了しますか？'))return;
+let qTimer=null;
+async function quitApp(b){
+ if(!b.dataset.armed){
+  b.dataset.armed='1';b.dataset.label=b.textContent;b.textContent='もう一度押す';
+  b.style.background='#b00020';b.style.color='#fff';
+  qTimer=setTimeout(()=>{delete b.dataset.armed;b.textContent=b.dataset.label;b.style.background='';b.style.color=''},3000);
+  return;
+ }
+ clearTimeout(qTimer);
  if(window.__flush) await window.__flush();
  try{await fetch('/api/quit',{method:'POST',headers:{'X-Diary':'1'}});}catch(e){}
  document.body.innerHTML='<main><p>終了しました。このページは閉じてかまいません。</p></main>';
@@ -147,7 +154,7 @@ def editor_page(d):
     label = f"{d}（{weekday(d)}）" + ("　今日" if d == today else "")
     body = f"""
 <header><h1>{html.escape(label)}</h1>
-<a class=btn href="/list">一覧</a><button class=danger onclick="quitApp()">終了</button></header>
+<a class=btn href="/list">一覧</a><button class=danger onclick="quitApp(this)">終了</button></header>
 <main><textarea id=t autocapitalize=off autocomplete=off spellcheck=false
  placeholder="今日のできごとを書く…">{html.escape(text)}</textarea></main>
 <div class=bar><span id=st>読み込み済み</span>
@@ -195,7 +202,7 @@ def list_page(q):
     today = date.today().isoformat()
     body = f"""
 <header><h1>日記一覧</h1><a class=btn href="/d/{today}">今日</a>
-<button class=danger onclick="quitApp()">終了</button></header>
+<button class=danger onclick="quitApp(this)">終了</button></header>
 <main><form class=search action=/list method=get>
 <input type=search name=q value="{html.escape(q, quote=True)}" placeholder="キーワード検索">
 <button class=primary type=submit>検索</button></form>
