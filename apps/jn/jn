@@ -4,7 +4,7 @@
     jn                 直近10件の post を表示(新しいものが下)
     jn add 文章        「HH:MM 文章」を1件投稿
                                     (文章が無ければ標準入力から。ショートカットからも使える)
-    jn list [件数]     post の一覧(1件1行、新しい順。ls でも同じ)
+    jn list [件数]     post の一覧(1件1行、新しいものが下。ls でも同じ)
     jn rm [件数]       直近の post から番号を選んで削除(省略で10件を表示)
     jn search 単語     全 post からキーワード検索
     jn show [日付]     内容をシェルに表示(省略で今日)
@@ -173,10 +173,10 @@ def cmd_list(limit):
     posts = list(all_posts())
     if not posts:
         print("まだ post がありません")
-    for d, _, text in posts[:limit]:
-        print(f"{label(d)} {first_line(text)}")
-    if len(posts) > limit:
+    if len(posts) > limit:  # older posts are cut off, so say so above the list
         print(f"… 他 {len(posts) - limit} 件 (jn list {len(posts)} で全件)")
+    for d, _, text in reversed(posts[:limit]):  # newest ends up at the bottom
+        print(f"{label(d)} {first_line(text)}")
 
 
 def cmd_search(word):
