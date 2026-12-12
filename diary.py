@@ -158,21 +158,21 @@ def editor_page(d):
 const DATE=%s,t=document.getElementById('t'),st=document.getElementById('st');
 let last=t.value,timer=null,inflight=Promise.resolve();
 function setSt(s){st.textContent=s}
-function save(){
+function save(ka){
  const v=t.value; if(v===last) {setSt('保存済み');return inflight}
  setSt('保存中…');
- inflight=inflight.then(()=>fetch('/api/save',{method:'POST',keepalive:true,
+ inflight=inflight.then(()=>fetch('/api/save',{method:'POST',keepalive:ka===true,
   headers:{'Content-Type':'application/json','X-Diary':'1'},
   body:JSON.stringify({date:DATE,text:v})}))
- .then(r=>{if(!r.ok)throw 0;last=v;setSt(t.value===v?'保存済み '+new Date().toLocaleTimeString():'未保存…')})
- .catch(()=>setSt('⚠ 保存失敗'));
+ .then(r=>{if(!r.ok)return r.text().then(m=>{throw new Error(r.status+' '+m)});last=v;setSt(t.value===v?'保存済み '+new Date().toLocaleTimeString():'未保存…')})
+ .catch(e=>setSt('⚠ 保存失敗: '+(e&&e.message||e)));
  return inflight;
 }
 window.__flush=()=>{clearTimeout(timer);return save()};
 t.addEventListener('input',()=>{setSt('未保存…');clearTimeout(timer);timer=setTimeout(save,1500)});
 document.getElementById('save').onclick=()=>{clearTimeout(timer);save()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)window.__flush()});
-window.addEventListener('pagehide',()=>window.__flush());
+window.addEventListener('pagehide',()=>{clearTimeout(timer);save(true)});
 document.querySelector('a.btn').addEventListener('click',e=>{
  e.preventDefault();const h=e.currentTarget.href;window.__flush().then(()=>location.href=h)});
 """
@@ -263,8 +263,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not valid_date(d) or not isinstance(text, str):
                     raise ValueError
                 write_entry(d, text)
-            except (ValueError, KeyError, TypeError, OSError):
-                return self._json(400, {"ok": False})
+            except (ValueError, KeyError, TypeError) as e:
+                return self._json(400, {"ok": False, "error": "bad request: %r" % e})
+            except Exception as e:  # OSErrorなど: ターミナルにも出す
+                import traceback
+                traceback.print_exc()
+                return self._json(500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
             return self._json(200, {"ok": True})
         self._json(404, {"ok": False})
 
