@@ -10,7 +10,10 @@
 
 日付: 2026-12-01 / 12-01 / 12/1 / 20261201 / today(t) / yesterday(y) / -3(3日前)
 
-保存先: ~/Documents/diary/YYYY-MM-DD.md (UTF-8)。環境変数 DIARY_DIR で変更可。
+保存先: ~/Dropbox/codes/diary/YYYY-MM-DD.md (UTF-8)。tt と同じ Dropbox の下。
+  変更するには ~/.diaryrc (端末ごと) に  dir = ~/Dropbox/xxx/diary  と書く。
+  環境変数 DIARY_DIR があればそちらが優先。親フォルダが無いときはエラーにする
+  (Dropbox が未接続のまま、端末内に別の日記ができるのを防ぐため)。
 長く書くときは、そのファイルを任意のテキストエディタで直接編集してよい。
 """
 import os
@@ -19,7 +22,33 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-DIARY_DIR = Path(os.environ.get("DIARY_DIR") or (Path.home() / "Documents" / "diary"))
+
+
+def read_rc():
+    """~/.diaryrc の `dir = パス` を読む (DIARY_CONFIG で場所を変更可)。"""
+    rc = Path(os.path.expanduser(os.environ.get("DIARY_CONFIG", "~/.diaryrc")))
+    if not rc.exists():
+        return None
+    for n, line in enumerate(rc.read_text(encoding="utf-8-sig").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        k, sep, v = line.partition("=")
+        if not sep or k.strip() != "dir" or not v.strip():
+            raise SystemExit(f"err  bad config: {rc} line {n}")
+        return v.strip()
+    return None
+
+
+def diary_dir():
+    v = os.environ.get("DIARY_DIR") or read_rc() or "~/Dropbox/codes/diary"
+    d = Path(os.path.expanduser(v))
+    if not d.parent.is_dir():  # 同期フォルダが無い/未許可のとき、空の日記を見せない
+        raise SystemExit(f"err  no such folder for diary: {d.parent}")
+    return d
+
+
+DIARY_DIR = diary_dir()
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 WEEK = "月火水木金土日"
 
@@ -47,7 +76,7 @@ def read_entry(d):
 
 
 def write_entry(d, text):
-    DIARY_DIR.mkdir(parents=True, exist_ok=True)
+    DIARY_DIR.mkdir(exist_ok=True)
     p = path_for(d)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8", newline="")
