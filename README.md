@@ -4,7 +4,7 @@
 
 ## 構成
 
-- `apps/<名前>/` : アプリ (`apps/tt` 作業ログ、`apps/jn` 日記。どちらもデータは Dropbox)
+- `apps/<名前>/` : アプリ (`apps/jn` 日記。データは Dropbox)
 - `analysis/<テーマ>/` : データ分析
 - `sandbox/` : 気軽なお試し
 
