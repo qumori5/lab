@@ -84,11 +84,12 @@ def read_entry(d):
 
 def write_entry(d, text):
     JN_DIR.mkdir(exist_ok=True)
-    p = path_for(d)
-    tmp = p.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8", newline="") as f:  # write_text(newline=) needs 3.10+
+    # Dropbox 等のファイルプロバイダでは、一時ファイル経由の置き換え (os.replace) が
+    # 同期されないことがあるので、ファイルをその場で直接書き換える。
+    with open(path_for(d), "w", encoding="utf-8", newline="") as f:  # write_text(newline=) needs 3.10+
         f.write(text)
-    os.replace(tmp, p)  # 途中で止まっても壊れにくいよう、一時ファイル経由で置き換える
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def list_dates():
