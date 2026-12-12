@@ -33,7 +33,7 @@ Requires Python 3.8+.
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
 | `tt rm` | delete the latest task. asks first, `-y` skips |
-| `tt -w` | watch: keep a big elapsed time on screen (refreshed every second; a bar of blocks under the digits fills once per hour; `q`, `Esc` or `Ctrl-C` quits, the task keeps running). `tt <text> -w` starts and watches |
+| `tt -w` | watch: keep a big elapsed time on screen (refreshed every second; a bar of blocks as wide as the digits fills once per hour; `q`, `Esc` or `Ctrl-C` quits, the task keeps running). `tt <text> -w` starts and watches |
 | `tt -g 25` | set / change the goal of the running task, in minutes (`1h30m` works too, `0` removes). `tt <text> -g 25` starts with one. the full bar is then the goal |
 | `tt edit` | open the log in `$EDITOR` |
 | `tt -h` | help (`tt -h jp` for Japanese) |
@@ -113,18 +113,17 @@ file = ~/Dropbox/codes/tt/tt.tsv
 warn_hours = 3
 
 # watch screen (tt -w)
-bar_color = cyan
-clock_color = default
+color = cyan
 watch_size = 2
-bar_blocks = 30
+bar_blocks = 20
 bar_height = 1
 ```
 
 | key | values |
 |---|---|
-| `bar_color`, `clock_color` | `default` `white` `gray` `red` `orange` `brown` `yellow` `lime` `green` `teal` `cyan` `sky` `blue` `navy` `purple` `magenta` `pink`, or a 256-color number |
+| `color` (digits and bar) | `default` `white` `gray` `red` `orange` `brown` `yellow` `lime` `green` `teal` `cyan` `sky` `blue` `navy` `purple` `magenta` `pink`, or a 256-color number |
 | `watch_size` | 1 small, 2 medium, 3 large. shrinks if the window is too small |
-| `bar_blocks` | 1-120. 30 means 2 minutes each without a goal |
+| `bar_blocks` | 1-120. default 12 / 20 / 30 for size 1 / 2 / 3 (5 / 3 / 2 minutes each without a goal). other numbers may widen the digit spacing |
 | `bar_height` | 1-5 lines |
 
 `TT_FILE` and `TT_WARN_HOURS` override it. The path is the rest of the line

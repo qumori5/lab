@@ -92,21 +92,33 @@ class TestTT(unittest.TestCase):
 
     def test_watch_blocks_fill(self):
         self.run_tt("09:00", "a")
-        for now, done in (("09:00", 0), ("09:30", 15), ("09:59", 29), ("10:00", 0)):
+        for now, done in (("09:00", 0), ("09:30", 10), ("09:59", 19), ("10:00", 0)):
             out, _ = self.run_tt(now, "-w", extra={"TT_WARN_HOURS": "9"})
-            bar = out.splitlines()[-1].split(" ")
-            self.assertEqual(len(bar), 30)
-            self.assertEqual(bar.count("█"), done, now)
+            bar = out.splitlines()[-1]
+            self.assertEqual(bar.count("▉"), done, now)        # 20 blocks,
+            self.assertEqual(bar.count("░"), (20 - done) * 2, now)  # 2 columns each
+
+    def test_watch_clock_and_bar_have_the_same_width(self):
+        self.run_tt("09:00", "a")
+        for blocks in (None, 12, 20, 30, 60):
+            for size in (1, 2, 3):
+                line = f"bar_blocks = {blocks}\n" if blocks else ""
+                self.write_config(f"{line}watch_size = {size}\n")
+                out, _ = self.run_tt("09:30", "-w")
+                lines = out.splitlines()
+                rows = 10 if size == 3 and len(lines) > 10 else 5
+                widths = {len(x) for x in lines[2:2 + rows]} | {len(lines[-1])}
+                self.assertEqual(len(widths), 1, (blocks, size, widths))
 
     def test_watch_config(self):
-        self.write_config("bar_blocks = 20\nbar_height = 2\nwatch_size = 3\nbar_color = orange\n")
+        self.write_config("bar_blocks = 20\nbar_height = 2\nwatch_size = 3\ncolor = orange\n")
         self.run_tt("09:00", "a")
         out, _ = self.run_tt("09:30", "-w")
         lines = out.splitlines()
         self.assertEqual(lines[-1], lines[-2])
-        self.assertEqual(lines[-1].count("█") / lines[-1].count("░"), 1)
+        self.assertEqual(lines[-1].count("▉"), 10)
         self.assertNotIn("\033", out)  # no color codes when piped
-        for bad in ("bar_color = plaid", "bar_color = 256", "watch_size = 4", "bar_blocks = 0"):
+        for bad in ("color = plaid", "color = 256", "watch_size = 4", "bar_blocks = 0"):
             self.write_config(bad + "\n")
             _, err = self.run_tt("09:30", "-w", code=1)
             self.assertIn("bad ", err)

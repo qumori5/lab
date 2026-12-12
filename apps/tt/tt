@@ -25,8 +25,8 @@ from datetime import datetime, timedelta
 FILE = ""  # set by configure()
 WARN_HOURS = 3.0
 # watch screen; every key can be set in ~/.ttrc
-WATCH = {"clock_color": "default", "bar_color": "cyan",
-         "watch_size": 2, "bar_blocks": 30, "bar_height": 1}
+WATCH = {"color": "cyan",  # digits and bar
+         "watch_size": 2, "bar_blocks": 0, "bar_height": 1}  # blocks 0: by size
 # name -> 256-color number (a number 0-255 can be given instead)
 COLORS = {"default": None, "white": 255, "gray": 244, "red": 196, "orange": 208,
           "brown": 130, "yellow": 220, "lime": 118, "green": 34, "teal": 30,
@@ -73,13 +73,14 @@ def configure():
         WARN_HOURS = float(v)
     except ValueError:
         die(f"bad warn_hours: {v}")
-    for k in ("clock_color", "bar_color"):
-        v = conf.get(k, WATCH[k]).lower()
-        if v not in COLORS and not (re.fullmatch(r"[0-9]{1,3}", v) and int(v) < 256):
-            die(f"bad {k}: {v}  (0-255 | {' '.join(COLORS)})")
-        WATCH[k] = v
+    v = conf.get("color", WATCH["color"]).lower()
+    if v not in COLORS and not (re.fullmatch(r"[0-9]{1,3}", v) and int(v) < 256):
+        die(f"bad color: {v}  (0-255 | {' '.join(COLORS)})")
+    WATCH["color"] = v
     for k, top in (("watch_size", 3), ("bar_blocks", 120), ("bar_height", 5)):
-        v = str(conf.get(k, WATCH[k]))
+        if k not in conf:
+            continue
+        v = conf[k]
         if not (re.fullmatch(r"[0-9]{1,3}", v) and 1 <= int(v) <= top):
             die(f"bad {k}: {v}  (1-{top})")
         WATCH[k] = int(v)
@@ -388,7 +389,9 @@ DIGITS = {
 
 
 LAP = timedelta(hours=1)  # full width of the bar without a goal
-SIZES = {1: (1, 1), 2: (2, 1), 3: (4, 2)}  # watch_size -> (width, height) scale
+# watch_size -> (dot width, dot height, default blocks). A block is two columns
+# (about square), so the blocks match the clock with little space in it.
+SIZES = {1: (1, 1, 12), 2: (2, 1, 20), 3: (3, 2, 30)}
 
 
 def parse_goal(s):
@@ -407,13 +410,23 @@ def clock(td):
     return f"{h}:{m:02d}:{s:02d}"
 
 
-def big(text, sx, sy=1):
-    """Render text with DIGITS, each dot sx columns wide and sy rows tall."""
-    rows = ["", "", "", "", ""]
-    for ch in text:
-        for i, part in enumerate(DIGITS[ch]):
-            rows[i] += "".join(c * sx for c in part) + " " * sx
-    return [r.rstrip() for r in rows for _ in range(sy)]
+def big(text, sx, sy=1, width=0):
+    """Render text with DIGITS, each dot sx columns wide and sy rows tall.
+
+    width stretches the spacing so that the whole clock is that many columns.
+    """
+    glyphs = [DIGITS[ch] for ch in text]
+    n = len(glyphs) - 1  # gaps
+    extra = max(width - sum(len(g[0]) * sx for g in glyphs), n) if width else n * sx
+    gaps = [extra // n] * n
+    for i in range(extra % n):  # spare columns go in from both ends
+        gaps[i // 2 if i % 2 == 0 else -(i // 2) - 1] += 1
+    rows = []
+    for i in range(5):
+        row = "".join("".join(c * sx for c in g[i]) + " " * gap
+                      for g, gap in zip(glyphs, gaps + [0]))
+        rows += [row] * sy
+    return rows
 
 
 def width_of(text):
@@ -431,19 +444,13 @@ def clip(text, cols):
     return text + "…"
 
 
-def block_bar(ratio, width, cols):
-    """(filled, empty) parts of a bar of separate blocks, about as wide as width."""
-    n = WATCH["bar_blocks"]
-    done = int(n * min(max(ratio, 0), 1))
-    w = max(1, (width + 1) // n - 1)
-    if n * (w + 1) - 1 < cols:  # blocks with a space between them
-        full, empty, gap = "█" * w, "░" * w, " "
-    else:  # narrow window: one column each; the glyph leaves its own gap
-        full, empty, gap = "▋", "░", ""
-        n, done = min(n, cols - 1), min(n, cols - 1) * done // n
-    head = gap.join([full] * done)
-    tail = gap.join([empty] * (n - done))
-    return head + (gap if head and tail else ""), tail
+def layout(text, size, cols):
+    """(digits, blocks, columns per block): clock and bar share one width."""
+    sx, sy, blocks = SIZES[size]
+    n = min(WATCH["bar_blocks"] or blocks, (cols - 1) // 2)  # as many as fit
+    least = sum(len(DIGITS[c][0]) * sx for c in text) + len(text) - 1
+    k = max(2, -(-least // n))  # wider than square only if too few blocks
+    return big(text, sx, sy, n * k), n, k
 
 
 def watch_frame(r, ref, cols, color=False, height=24):
@@ -458,18 +465,23 @@ def watch_frame(r, ref, cols, color=False, height=24):
     goal = timedelta(minutes=r[3]) if r[3] else None
     other = WATCH["bar_height"] + (4 if goal else 3)  # lines besides the digits
     for size in range(WATCH["watch_size"], 0, -1):  # shrink until it fits
-        digits = big(clock(el), *SIZES[size])
-        if max(map(width_of, digits)) < cols and len(digits) + other < height:
+        digits, n, k = layout(clock(el), size, cols)
+        if n * k < cols and len(digits) + other < height:
             break
-    else:  # too small for big digits
-        digits = [clock(el)]
+    else:  # too small: plain clock, and no more blocks than columns
+        digits, n, k = [clock(el)], min(WATCH["bar_blocks"] or 20, (cols - 1) // 2), 2
     # full bar = the goal, or one hour without a goal (then it starts over)
     ratio = el / goal if goal else (max(el, timedelta()) % LAP) / LAP
-    head, tail = block_bar(ratio, max(map(width_of, digits)), cols)
+    done = int(n * min(max(ratio, 0), 1))
+    block = "█" * (k - 1) + "▉"  # the last column leaves a hairline gap
+    if color:  # same shape for the rest, in dark gray
+        bar = paint(block * done, WATCH["color"]) + paint(block * (n - done), "238")
+    else:
+        bar = block * done + "░" * k * (n - done)
     out = [clip(f"on   {hhmm(r[0])}-  {r[2]}", cols), ""]
-    out += [paint(x, WATCH["clock_color"]) for x in digits]
+    out += [paint(x, WATCH["color"]) for x in digits]
     out.append("")
-    out += [paint(head, WATCH["bar_color"]) + tail] * WATCH["bar_height"]
+    out += [bar] * WATCH["bar_height"]
     if not goal:
         return out
     left = goal - el
@@ -591,12 +603,12 @@ config ~/.ttrc (optional, per device):
   warn_hours = 3                     warn after this many hours
   TT_FILE and TT_WARN_HOURS override it.
   watch screen (tt -w):
-  bar_color = cyan                   color of the bar
-  clock_color = default              color of the digits
+  color = cyan                       color of the digits and the bar
     colors: default white gray red orange brown yellow lime green teal
             cyan sky blue navy purple magenta pink, or 0-255
   watch_size = 2                     digits: 1 small, 2 medium, 3 large
-  bar_blocks = 30                    blocks in the bar (30 = 2 min each in 1h)
+  bar_blocks = 20                    blocks in the bar (default by size:
+                                     12 / 20 / 30; 20 = 3 min each in 1h)
   bar_height = 1                     lines of the bar (1-5)
 """
 
@@ -647,12 +659,12 @@ stats のオプション:
   warn_hours = 3                     警告を出すまでの時間
   環境変数 TT_FILE, TT_WARN_HOURS があれば、そちらが優先。
   表示 (tt -w) の設定:
-  bar_color = cyan                   バーの色
-  clock_color = default              数字の色
+  color = cyan                       数字とバーの色
     色: default white gray red orange brown yellow lime green teal
         cyan sky blue navy purple magenta pink、または 0-255
   watch_size = 2                     数字の大きさ: 1 小, 2 中, 3 大
-  bar_blocks = 30                    ブロックの数 (30 なら 60 分で 1 個 2 分)
+  bar_blocks = 20                    ブロックの数 (省略時は大きさ順に 12 / 20 / 30。
+                                     20 なら 60 分で 1 個 3 分)
   bar_height = 1                     バーの行数 (1-5)
 """
 
