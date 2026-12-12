@@ -112,36 +112,40 @@ PAGE = """<!doctype html><html lang=ja><head><meta charset=utf-8>
 @media(prefers-color-scheme:dark){:root{--bg:#121212;--fg:#e8e8e8;--mute:#777}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg)}
-body{height:100vh;height:100dvh;overflow:hidden;display:flex}
+body{height:100vh;height:100dvh;overflow:hidden;display:flex;position:relative}
 #t{flex:1;width:100%;border:0;outline:0;resize:none;border-radius:0;-webkit-appearance:none;
  background:var(--bg);color:var(--fg);font:18px/1.8 -apple-system,"Hiragino Sans",sans-serif;
- padding:16px 18px;-webkit-text-size-adjust:100%}
+ padding:16px 18px 34px;-webkit-text-size-adjust:100%}
+#st{position:absolute;right:10px;bottom:6px;font:12px/1 sans-serif;color:var(--mute);pointer-events:none}
 #t::placeholder{color:var(--mute)}
 #err{display:none;position:fixed;top:0;left:0;right:0;padding:8px 12px;background:#b00020;
  color:#fff;font:14px/1.4 sans-serif;z-index:9}
 </style></head><body>
-<div id=err></div>
+<div id=err></div><div id=st></div>
 <textarea id=t autocapitalize=off autocomplete=off autocorrect=off spellcheck=false
  placeholder="…">__TEXT__</textarea>
 <script>
-const DATE=__DATE__,t=document.getElementById('t'),err=document.getElementById('err');
+const DATE=__DATE__,t=document.getElementById('t'),err=document.getElementById('err'),st=document.getElementById('st');
 let last=t.value,timer=null,inflight=Promise.resolve();
+function setSt(s){st.textContent=s}
 function save(ka){
- const v=t.value;if(v===last)return inflight;
+ const v=t.value;if(v===last){setSt(last||t.value?'保存済み':'');return inflight}
+ setSt('保存中…');
  inflight=inflight.then(()=>fetch('/api/save',{method:'POST',keepalive:ka===true,
   headers:{'Content-Type':'application/json','X-Diary':'1'},
   body:JSON.stringify({date:DATE,text:v})}))
- .then(r=>{if(!r.ok)return r.text().then(m=>{throw new Error(r.status+' '+m)});last=v;err.style.display='none'})
- .catch(e=>{err.textContent='⚠ 保存できていません: '+(e&&e.message||e)+'（アプリは終了していませんか？）';err.style.display='block'});
+ .then(r=>{if(!r.ok)return r.text().then(m=>{throw new Error(r.status+' '+m)});last=v;err.style.display='none';setSt(t.value===v?'保存済み':'未保存')})
+ .catch(e=>{err.textContent='⚠ 保存できていません: '+(e&&e.message||e)+'（アプリは終了していませんか？）';err.style.display='block';setSt('未保存')});
  return inflight;
 }
 const flush=()=>{clearTimeout(timer);return save()};
-t.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(save,800)});
+t.addEventListener('input',()=>{setSt('未保存');clearTimeout(timer);timer=setTimeout(save,800)});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()});
 window.addEventListener('pagehide',()=>{clearTimeout(timer);save(true)});
 /* キーボード表示中も入力欄が画面内に収まるようにする */
 function fit(){const v=window.visualViewport;if(v){document.body.style.height=v.height+'px';window.scrollTo(0,0)}}
 if(window.visualViewport){visualViewport.addEventListener('resize',fit);visualViewport.addEventListener('scroll',fit);fit()}
+setSt(t.value?'保存済み':'');
 t.focus({preventScroll:true});t.setSelectionRange(t.value.length,t.value.length);t.scrollTop=t.scrollHeight;
 </script></body></html>"""
 
