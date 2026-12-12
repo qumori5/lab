@@ -3,6 +3,7 @@
 日記ツール (a-Shell / iPhone 向け)。標準ライブラリのみ・1ファイル。
 
 ```sh
+jn                    # 直近3日分の内容を表示
 jn add 今日は晴れ     # 今日の日記に「HH:MM 文章」を追記
 jn list               # 一覧
 jn search 単語        # 検索
