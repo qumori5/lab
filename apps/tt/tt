@@ -1,0 +1,608 @@
+#!/usr/bin/env python3
+"""tt - minimal work log for the terminal. One TSV file, stdlib only.
+
+  tt <what you do>      start (also: tt on / tt start)
+  tt off                stop (also: end, stop)
+  tt                    status
+  tt ls [words]         list / search, always with a summary line
+  tt stats [words]      count and total time per day / week / month / name
+  tt rm                 delete the latest task, asks first
+  tt edit               open the log in $EDITOR
+  tt watch [--goal 25m] big elapsed time + progress bar, stays on screen
+  tt -h                 help (Japanese)
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+
+FILE = ""  # set by configure()
+WARN_HOURS = 3.0
+FMT = "%Y-%m-%dT%H:%M:%S"
+COMMANDS = {"on", "start", "off", "end", "stop", "status", "ls", "stats", "rm", "edit", "watch"}
+
+
+# ---- helpers -------------------------------------------------------------
+
+def die(msg):
+    print("err  " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def read_config():
+    """key = value lines from ~/.ttrc (per device). Keys: file, warn_hours."""
+    path = os.path.expanduser(os.environ.get("TT_CONFIG", "~/.ttrc"))
+    conf = {}
+    if not os.path.exists(path):
+        return conf
+    with open(path, encoding="utf-8-sig") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            k, sep, v = line.partition("=")
+            k, v = k.strip(), v.strip()
+            # a typo must not silently send the log somewhere else
+            if not sep or k not in ("file", "warn_hours") or not v:
+                die(f"bad config: {path} line {n}")
+            conf[k] = v
+    return conf
+
+
+def configure():
+    """Environment variables win over the config file."""
+    global FILE, WARN_HOURS
+    conf = read_config()
+    FILE = os.path.expanduser(os.environ.get("TT_FILE") or conf.get("file") or "~/.tt.tsv")
+    v = os.environ.get("TT_WARN_HOURS") or conf.get("warn_hours") or "3"
+    try:
+        WARN_HOURS = float(v)
+    except ValueError:
+        die(f"bad warn_hours: {v}")
+    # e.g. a synced folder that is gone or not yet granted: do not show an empty log
+    if not os.path.isdir(os.path.dirname(FILE) or "."):
+        die(f"no such folder for log: {FILE}")
+
+
+def now():
+    v = os.environ.get("TT_NOW")  # for tests
+    if v:
+        return datetime.strptime(v, FMT)
+    return datetime.now().replace(microsecond=0)
+
+
+def dur(td):
+    m = max(int(td.total_seconds() // 60), 0)
+    h, m = divmod(m, 60)
+    return f"{h}h{m:02d}m" if h else f"{m}m"
+
+
+def parse_dt(s, ref):
+    """HH:MM (today, or yesterday if that is still ahead), MM-DD HH:MM, YYYY-MM-DD HH:MM."""
+    s = s.strip()
+    try:
+        if " " in s:
+            d, t = s.split(None, 1)
+            if d.count("-") == 1:
+                d = f"{ref.year}-{d}"
+            return datetime.strptime(f"{d} {t}", "%Y-%m-%d %H:%M")
+        t = datetime.strptime(s, "%H:%M")
+        dt = ref.replace(hour=t.hour, minute=t.minute, second=0)
+        return dt - timedelta(days=1) if dt > ref else dt
+    except ValueError:
+        die(f"bad time: {s}  (HH:MM | MM-DD HH:MM)")
+
+
+def parse_date(s, ref):
+    if s == "today":
+        return ref.replace(hour=0, minute=0, second=0)
+    for f in ("%Y-%m-%d", "%m-%d"):
+        try:
+            d = datetime.strptime(s, f)
+            if f == "%m-%d":
+                d = d.replace(year=ref.year)
+            return d
+        except ValueError:
+            pass
+    die(f"bad date: {s}  (today | MM-DD | YYYY-MM-DD)")
+
+
+def load():
+    rows = []
+    if not os.path.exists(FILE):
+        return rows
+    with open(FILE, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            if not line.strip():
+                continue
+            p = line.split("\t")
+            try:
+                s = datetime.strptime(p[0], FMT)
+                e = datetime.strptime(p[1], FMT) if p[1] else None
+                rows.append([s, e, "\t".join(p[2:])])
+            except (ValueError, IndexError):
+                print(f"warn  skip line {n}", file=sys.stderr)
+    return rows
+
+
+def save(rows):
+    tmp = FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        for s, e, t in rows:
+            f.write(f"{s.strftime(FMT)}\t{e.strftime(FMT) if e else ''}\t{t}\n")
+    os.replace(tmp, FILE)
+
+
+def running(rows):
+    return rows[-1] if rows and rows[-1][1] is None else None
+
+
+def hhmm(d):
+    return d.strftime("%H:%M")
+
+
+def warn_long(rows, hint):
+    r = running(rows)
+    if r and (now() - r[0]) > timedelta(hours=WARN_HOURS):
+        print(f"warn  on for {dur(now() - r[0])}  ({hint})", file=sys.stderr)
+
+
+# ---- commands ------------------------------------------------------------
+
+def cmd_start(a):
+    text = " ".join(a.text).replace("\t", " ").strip()
+    if not text:
+        die("what are you doing?")
+    t = parse_dt(a.at, now()) if a.at else now()
+    rows = load()
+    r = running(rows)
+    if r:
+        if t < r[0]:
+            die("start is before the running task's start")
+        r[1] = t
+        if t - r[0] > timedelta(hours=WARN_HOURS):
+            print(f"warn  last one ran {dur(t - r[0])}  (fix: tt edit)", file=sys.stderr)
+    rows.append([t, None, text])
+    save(rows)
+    print(f"on   {hhmm(t)}  {text}")
+
+
+def cmd_stop(a):
+    rows = load()
+    r = running(rows)
+    if not r:
+        die("not running")
+    t = parse_dt(a.at, now()) if a.at else now()
+    if t < r[0]:
+        die("end is before start")
+    r[1] = t
+    save(rows)
+    print(f"off  {hhmm(r[0])}-{hhmm(t)}  {dur(t - r[0])}  {r[2]}")
+
+
+def cmd_status(a):
+    rows = load()
+    r = running(rows)
+    warn_long(rows, "tt off --at HH:MM")
+    if r:
+        print(f"on   {hhmm(r[0])}-  {dur(now() - r[0])}  {r[2]}")
+    else:
+        print("--   idle")
+
+
+def select(a, rows, ref):
+    """Rows matching query / period: [(start, end, text, duration)]."""
+    q = " ".join(a.query).lower()
+    since = parse_date("today", ref) if a.today else (parse_date(a.since, ref) if a.since else None)
+    until = parse_date(a.until, ref) + timedelta(days=1) if a.until else None
+    items = []
+    for s, e, t in rows:
+        if q and q not in t.lower():
+            continue
+        if since and s < since:
+            continue
+        if until and s >= until:
+            continue
+        items.append((s, e, t, (e or ref) - s))
+    return items
+
+
+def summary(items, shown=None, limit=None):
+    total = sum((x[3] for x in items), timedelta())
+    avg = total / len(items) if items else timedelta()
+    word = "task" if len(items) == 1 else "tasks"
+    tail = f"  (showing {limit})" if shown is not None and shown > limit else ""
+    return f"-- {len(items)} {word}  {dur(total)}  avg {dur(avg)}{tail}"
+
+
+def cmd_ls(a):
+    rows = load()
+    warn_long(rows, "tt off --at HH:MM")
+    ref = now()
+    items = select(a, rows, ref)
+
+    # default direction: start asc (oldest first, latest at the bottom),
+    # dur desc, name asc; -r flips. With -n, start sort keeps the newest N rows.
+    keys = {"start": (lambda x: x[0], True), "dur": (lambda x: x[3], True),
+            "name": (lambda x: x[2].lower(), False)}
+    key, desc = keys[a.sort]
+    if a.sort == "start":
+        shown = sorted(items, key=key, reverse=True)[:a.n]  # newest N
+        if not a.reverse:
+            shown.reverse()
+    else:
+        items.sort(key=key, reverse=desc != a.reverse)
+        shown = items[:a.n]
+
+    for s, e, t, d in shown:
+        end = hhmm(e) if e else "now"
+        print(f"{s:%m-%d}  {hhmm(s) + '-' + end:<11}  {dur(d):>6}  {t}")
+    print(summary(items, len(items), a.n))
+
+
+def group_key(by, s, t, ref):
+    if by == "day":
+        return s.strftime("%m-%d" if s.year == ref.year else "%Y-%m-%d")
+    if by == "week":  # monday of that week
+        m = s - timedelta(days=s.weekday())
+        return "wk " + m.strftime("%m-%d" if m.year == ref.year else "%Y-%m-%d")
+    if by == "month":
+        return s.strftime("%Y-%m")
+    return t
+
+
+def cmd_stats(a):
+    rows = load()
+    warn_long(rows, "tt off --at HH:MM")
+    ref = now()
+    items = select(a, rows, ref)
+
+    groups = {}  # label -> [sort key, count, total]
+    for s, e, t, d in items:
+        k = group_key(a.by, s, t, ref)
+        sk = s.strftime("%Y%m%d") if a.by in ("day", "week", "month") else k
+        g = groups.setdefault(k, [sk, 0, timedelta()])
+        if a.by == "week":
+            g[0] = (s - timedelta(days=s.weekday())).strftime("%Y%m%d")
+        g[1] += 1
+        g[2] += d
+    out = [(k, g[0], g[1], g[2]) for k, g in groups.items()]
+
+    by_name = a.by == "name"
+    sort = a.sort or ("total" if by_name else "key")
+    # default direction: key desc (name: asc), total/count desc; -r flips
+    keys = {"key": (lambda x: x[1].lower(), not by_name),
+            "total": (lambda x: x[3], True), "count": (lambda x: x[2], True)}
+    key, desc = keys[sort]
+    out.sort(key=key, reverse=desc != a.reverse)
+
+    shown = out[:a.n]
+    top = max((x[3] for x in shown), default=timedelta())
+    for k, _, c, d in shown:
+        n = max(1, round(20 * d / top)) if top else 0
+        bar = "#" * n
+        if by_name:
+            print(f"{c:>3}x  {dur(d):>7}  {bar:<20}  {k}")
+        else:
+            print(f"{k:<10}  {c:>3}x  {dur(d):>7}  {bar}")
+    print(summary(items) + (f"  {len(out)} groups" if len(out) > len(shown) else ""))
+
+
+def cmd_rm(a):
+    rows = load()
+    if not rows:
+        die("nothing to remove")
+    s, e, t = rows[-1]
+    d = (e or now()) - s
+    print(f"{s:%m-%d}  {hhmm(s) + '-' + (hhmm(e) if e else 'now'):<11}  {dur(d):>6}  {t}")
+    if not a.yes:
+        try:
+            ok = input("rm? [y/N] ").strip().lower() in ("y", "yes")
+        except EOFError:
+            ok = False
+        if not ok:
+            print("kept")
+            return
+    del rows[-1]
+    save(rows)
+    print("removed")
+
+
+def cmd_edit(a):
+    if not os.path.exists(FILE):
+        open(FILE, "a").close()
+    subprocess.call([os.environ.get("EDITOR", "vi"), FILE])
+
+# ---- watch: big clock + progress bar --------------------------------------
+
+DIGITS = {
+    "0": ("███", "█ █", "█ █", "█ █", "███"),
+    "1": (" █ ", "██ ", " █ ", " █ ", "███"),
+    "2": ("███", "  █", "███", "█  ", "███"),
+    "3": ("███", "  █", "███", "  █", "███"),
+    "4": ("█ █", "█ █", "███", "  █", "  █"),
+    "5": ("███", "█  ", "███", "  █", "███"),
+    "6": ("███", "█  ", "███", "█ █", "███"),
+    "7": ("███", "  █", "  █", "  █", "  █"),
+    "8": ("███", "█ █", "███", "█ █", "███"),
+    "9": ("███", "█ █", "███", "  █", "███"),
+    ":": (" ", "█", " ", "█", " "),
+}
+
+
+def parse_goal(s):
+    """25m, 1h, 1h30m, or bare minutes (90)."""
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m?)?", s.strip().lower())
+    if not s.strip() or not m or not (m.group(1) or m.group(2)):
+        die(f"bad goal: {s}  (25m | 1h | 1h30m)")
+    mins = int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
+    if mins <= 0:
+        die(f"bad goal: {s}  (must be > 0)")
+    return timedelta(minutes=mins)
+
+
+def clock(td):
+    secs = max(int(td.total_seconds()), 0)
+    h, rest = divmod(secs, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}"
+
+
+def big(text, scale):
+    """Render text with DIGITS; scale 2 doubles the width."""
+    rows = ["", "", "", "", ""]
+    for ch in text:
+        for i, part in enumerate(DIGITS[ch]):
+            rows[i] += "".join(c * scale for c in part) + " " * scale
+    return [r.rstrip() for r in rows]
+
+
+def watch_frame(r, ref, goal, cols, color=False):
+    """Lines of one screen. r is the running row or None."""
+    def paint(txt, code):
+        return f"\033[{code}m{txt}\033[0m" if color and txt else txt
+
+    if not r:
+        return ["", "--   idle", "", "start with: tt <text>"]
+    el = ref - r[0]
+    ratio = el / goal
+    scale = 2 if cols >= 50 else 1
+    code = "31" if ratio >= 1 else "33" if ratio >= 0.8 else "32"
+    out = [f"on   {hhmm(r[0])}-  {r[2]}", ""]
+    out += [paint(x, code) for x in big(clock(el), scale)]
+    out.append("")
+    width = max(10, min(cols - 12, 60))
+    filled = min(width, int(width * ratio))
+    bar = "█" * filled + "░" * (width - filled)
+    pct = f"{int(ratio * 100)}%"
+    out.append(f"{paint(bar, code)}  {pct}")
+    left = goal - el
+    if left.total_seconds() >= 0:
+        out.append(f"goal {dur(goal)}  left {clock(left)}")
+    else:
+        out.append(paint(f"goal {dur(goal)}  over +{clock(-left)}", code))
+    return out
+
+
+def cmd_watch(a):
+    goal = parse_goal(a.goal)
+    if not sys.stdout.isatty():  # piped / tests: one frame, no screen control
+        r = running(load())
+        print("\n".join(watch_frame(r, now(), goal, 80)))
+        return
+    out = sys.stdout
+    keys = KeyReader()
+    out.write("\033[?25l")  # hide cursor; draw in place, no alt screen
+    prev = 0
+    try:
+        while True:
+            cols, _ = shutil.get_terminal_size((80, 24))
+            lines = watch_frame(running(load()), now(), goal, cols, True)
+            up = f"\033[{prev}A" if prev else ""
+            out.write("\r" + up + "\033[J" + "\n".join(lines) + "\n")
+            out.flush()
+            prev = len(lines)
+            if keys.wait(1 - (time.time() % 1)):  # tick on the second
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        keys.close()
+        out.write("\033[?25h")
+        out.flush()
+
+
+class KeyReader:
+    """Sleep until the next tick, but report q / Esc. No-op without a tty."""
+
+    def __init__(self):
+        self.fd = self.old = None
+        try:
+            import termios, tty
+            self.termios = termios
+            if sys.stdin.isatty():
+                self.fd = sys.stdin.fileno()
+                self.old = termios.tcgetattr(self.fd)
+                tty.setcbreak(self.fd)  # Ctrl-C still works
+        except Exception:
+            self.fd = self.old = None
+
+    def wait(self, timeout):
+        """True if the user asked to quit."""
+        if self.fd is None:
+            time.sleep(timeout)
+            return False
+        import select
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return False
+        data = os.read(self.fd, 32)
+        if data[:1] in (b"q", b"Q"):
+            return True
+        if data == b"\x1b":  # bare Esc (arrow keys arrive as \x1b[...)
+            return True
+        return False
+
+    def close(self):
+        if self.fd is not None and self.old is not None:
+            self.termios.tcsetattr(self.fd, self.termios.TCSADRAIN, self.old)
+
+
+HELP = """tt - minimal work log
+
+usage:
+  tt <text>             start (the running task is closed)
+  tt on <text>          same (also: start)
+  tt off                stop (also: end, stop)
+  tt                    status
+  tt ls [words]         list / search, summary of all matches
+  tt stats [words]      count and total time
+  tt rm                 delete the latest task, asks first
+  tt watch [--goal 25m] keep a big elapsed time + progress bar on screen (q / Esc / Ctrl-C quits)
+  tt -h                 this help
+  tt -h jp              help in Japanese
+
+enter a time by hand (--at, default is now):
+  tt <text> --at 14:00  started at 14:00
+  tt off --at 17:30     ended at 17:30
+  time: HH:MM, or "MM-DD HH:MM" for an earlier day
+
+change a recorded entry:
+  tt edit               open the log file in $EDITOR
+
+ls options:
+  -n N                  rows to show (default 10)
+  -s start|dur|name     sort
+  -r                    reverse
+  --today               today only
+  --since DATE          from (MM-DD or YYYY-MM-DD)
+  --until DATE          to
+
+stats options:
+  -b day|week|month|name  group by (default day)
+  -s key|total|count      sort
+  -n, -r, --today, --since, --until  same as ls
+
+config ~/.ttrc (optional, per device):
+  file = ~/Dropbox/codes/tt/tt.tsv   log file (default ~/.tt.tsv)
+  warn_hours = 3                     warn after this many hours
+  TT_FILE and TT_WARN_HOURS override it.
+"""
+
+HELP_JP = """tt - ターミナル用の作業ログ
+
+使い方:
+  tt <内容>             開始 (計測中のタスクは自動で終了)
+  tt on <内容>          同上 (start でも可)
+  tt off                終了 (end, stop でも可)
+  tt                    今の状態
+  tt ls [語]            一覧・検索 (最終行は一致した全件の合計)
+  tt stats [語]         件数と合計時間の集計
+  tt rm                 最新のタスクを削除 (確認あり)
+  tt watch [--goal 25m] 経過時間とプログレスバーを大きく出し続ける (q / Esc / Ctrl-C で終了)
+  tt -h                 英語のヘルプ
+  tt -h jp              このヘルプ
+
+時刻の手入力 (--at。省略すると今の時刻):
+  tt <内容> --at 14:00  14:00 に開始したことにする
+  tt off --at 17:30     17:30 に終了したことにする
+  時刻は HH:MM。前の日は "MM-DD HH:MM"
+
+記録済みの内容や時刻を直すとき:
+  tt edit               記録ファイルを開いて書き換える
+
+ls のオプション:
+  -n 件数               表示件数 (既定 10)
+  -s start|dur|name     並び替え: 開始, 時間, 名前
+  -r                    逆順
+  --today               今日の分だけ
+  --since 日付          この日から (MM-DD または YYYY-MM-DD)
+  --until 日付          この日まで
+
+stats のオプション:
+  -b day|week|month|name  集計の単位 (既定 day)
+  -s key|total|count      並び替え: 日付や名前, 合計時間, 回数
+  -n, -r, --today, --since, --until は ls と同じ
+
+コマンド名で始まる内容は tt on ls のように入力する。
+
+設定ファイル ~/.ttrc (任意、端末ごと):
+  file = ~/Dropbox/codes/tt/tt.tsv   記録ファイル (既定 ~/.tt.tsv)
+  warn_hours = 3                     警告を出すまでの時間
+  環境変数 TT_FILE, TT_WARN_HOURS があれば、そちらが優先。
+"""
+
+
+# ---- main ----------------------------------------------------------------
+
+def build():
+    p = argparse.ArgumentParser(prog="tt", description="minimal work log")
+    sub = p.add_subparsers(dest="cmd")
+
+    s = sub.add_parser("on", aliases=["start"], help="start a task (tt <text> works too)")
+    s.add_argument("text", nargs="+")
+    s.add_argument("--at", metavar="TIME", help="start time: HH:MM | MM-DD HH:MM")
+    s.set_defaults(fn=cmd_start)
+
+    s = sub.add_parser("off", aliases=["end", "stop"], help="stop the running task")
+    s.add_argument("--at", metavar="TIME", help="end time: HH:MM | MM-DD HH:MM")
+    s.set_defaults(fn=cmd_stop)
+
+    s = sub.add_parser("status", help="show the running task")
+    s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("ls", help="list / search with summary")
+    s.add_argument("query", nargs="*", help="substring to search")
+    s.add_argument("-n", type=int, default=10, help="rows to show (default 10)")
+    s.add_argument("-s", "--sort", choices=["start", "dur", "name"], default="start")
+    s.add_argument("-r", "--reverse", action="store_true")
+    s.add_argument("--today", action="store_true")
+    s.add_argument("--since", metavar="DATE")
+    s.add_argument("--until", metavar="DATE")
+    s.set_defaults(fn=cmd_ls)
+
+    s = sub.add_parser("stats", help="count and total time per day / week / month / name")
+    s.add_argument("query", nargs="*", help="substring to search")
+    s.add_argument("-b", "--by", choices=["day", "week", "month", "name"], default="day")
+    s.add_argument("-n", type=int, default=10, help="groups to show (default 10)")
+    s.add_argument("-s", "--sort", choices=["key", "total", "count"])
+    s.add_argument("-r", "--reverse", action="store_true")
+    s.add_argument("--today", action="store_true")
+    s.add_argument("--since", metavar="DATE")
+    s.add_argument("--until", metavar="DATE")
+    s.set_defaults(fn=cmd_stats)
+
+    s = sub.add_parser("rm", help="delete the latest task")
+    s.add_argument("-y", "--yes", action="store_true", help="do not ask")
+    s.set_defaults(fn=cmd_rm)
+
+    s = sub.add_parser("watch", help="big elapsed time + progress bar, refreshed every second")
+    s.add_argument("--goal", default="60m", metavar="TIME",
+                   help="bar is full at this length: 25m | 1h30m (default 60m)")
+    s.set_defaults(fn=cmd_watch)
+
+    s = sub.add_parser("edit", help="open the log in $EDITOR")
+    s.set_defaults(fn=cmd_edit)
+    return p
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv and argv[0] in ("-h", "--help"):
+        print(HELP_JP if argv[1:] == ["jp"] else HELP, end="")
+        return
+    if not argv:
+        argv = ["status"]
+    elif argv[0] not in COMMANDS:
+        argv = ["start"] + argv
+    a = build().parse_args(argv)
+    configure()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
