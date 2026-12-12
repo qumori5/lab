@@ -6,7 +6,7 @@
   tt                    status
   tt ls [words]         list / search, always with a summary line
   tt stats [words]      count and total time per day / week / month / name
-  tt rm [N]             delete the Nth newest task (default 1), asks first
+  tt rm                 delete the latest task, asks first
   tt edit               open the log in $EDITOR
   tt watch [--goal 25m] big elapsed time + progress bar, stays on screen
   tt -h                 help (Japanese)
@@ -226,13 +226,20 @@ def cmd_ls(a):
     ref = now()
     items = select(a, rows, ref)
 
-    # default direction: start desc, dur desc, name asc; -r flips
+    # default direction: start asc (oldest first, latest at the bottom),
+    # dur desc, name asc; -r flips. With -n, start sort keeps the newest N rows.
     keys = {"start": (lambda x: x[0], True), "dur": (lambda x: x[3], True),
             "name": (lambda x: x[2].lower(), False)}
     key, desc = keys[a.sort]
-    items.sort(key=key, reverse=desc != a.reverse)
+    if a.sort == "start":
+        shown = sorted(items, key=key, reverse=True)[:a.n]  # newest N
+        if not a.reverse:
+            shown.reverse()
+    else:
+        items.sort(key=key, reverse=desc != a.reverse)
+        shown = items[:a.n]
 
-    for s, e, t, d in items[:a.n]:
+    for s, e, t, d in shown:
         end = hhmm(e) if e else "now"
         print(f"{s:%m-%d}  {hhmm(s) + '-' + end:<11}  {dur(d):>6}  {t}")
     print(summary(items, len(items), a.n))
@@ -288,9 +295,9 @@ def cmd_stats(a):
 
 def cmd_rm(a):
     rows = load()
-    if not 1 <= a.n <= len(rows):
-        die(f"no such task: {a.n}  ({len(rows)} in log)")
-    s, e, t = rows[-a.n]
+    if not rows:
+        die("nothing to remove")
+    s, e, t = rows[-1]
     d = (e or now()) - s
     print(f"{s:%m-%d}  {hhmm(s) + '-' + (hhmm(e) if e else 'now'):<11}  {dur(d):>6}  {t}")
     if not a.yes:
@@ -301,7 +308,7 @@ def cmd_rm(a):
         if not ok:
             print("kept")
             return
-    del rows[-a.n]
+    del rows[-1]
     save(rows)
     print("removed")
 
@@ -454,7 +461,7 @@ usage:
   tt                    status
   tt ls [words]         list / search, summary of all matches
   tt stats [words]      count and total time
-  tt rm [N]             delete the Nth newest task (default 1), asks first
+  tt rm                 delete the latest task, asks first
   tt watch [--goal 25m] keep a big elapsed time + progress bar on screen (q / Esc / Ctrl-C quits)
   tt -h                 this help
   tt -h jp              help in Japanese
@@ -495,7 +502,7 @@ HELP_JP = """tt - ターミナル用の作業ログ
   tt                    今の状態
   tt ls [語]            一覧・検索 (最終行は一致した全件の合計)
   tt stats [語]         件数と合計時間の集計
-  tt rm [N]             新しい方から N 番目を削除 (省略時は最新、確認あり)
+  tt rm                 最新のタスクを削除 (確認あり)
   tt watch [--goal 25m] 経過時間とプログレスバーを大きく出し続ける (q / Esc / Ctrl-C で終了)
   tt -h                 英語のヘルプ
   tt -h jp              このヘルプ
@@ -569,8 +576,7 @@ def build():
     s.add_argument("--until", metavar="DATE")
     s.set_defaults(fn=cmd_stats)
 
-    s = sub.add_parser("rm", help="delete the Nth newest task (1 = latest, same order as ls)")
-    s.add_argument("n", nargs="?", type=int, default=1)
+    s = sub.add_parser("rm", help="delete the latest task")
     s.add_argument("-y", "--yes", action="store_true", help="do not ask")
     s.set_defaults(fn=cmd_rm)
 

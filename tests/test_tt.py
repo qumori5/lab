@@ -76,6 +76,17 @@ class TestTT(unittest.TestCase):
         self.assertEqual(len(out.splitlines()), 2)
         self.assertIn("-- 2 tasks  2h00m  avg 1h00m  (showing 1)", out)
 
+    def test_ls_oldest_first_keeps_newest_n(self):
+        for h, w in [("09:00", "a"), ("10:00", "b"), ("11:00", "c")]:
+            self.run_tt(h, w)
+        self.run_tt("12:00", "stop")
+        out, _ = self.run_tt("12:00", "ls", "-n", "2")
+        rows = out.splitlines()[:2]
+        self.assertTrue(rows[0].endswith("b") and rows[1].endswith("c"))
+        out, _ = self.run_tt("12:00", "ls", "-n", "2", "-r")
+        rows = out.splitlines()[:2]
+        self.assertTrue(rows[0].endswith("c") and rows[1].endswith("b"))
+
     def test_sort_by_dur(self):
         self.run_tt("09:00", "short")
         self.run_tt("09:10", "long")
@@ -131,18 +142,15 @@ class TestTT(unittest.TestCase):
         out, _ = self.run_tt("20:00", "ls")
         self.assertIn("-- 3 tasks", out)
 
-    def test_rm_nth_with_yes_and_eof_keeps(self):
+    def test_rm_yes_and_eof_keeps(self):
         self.seed()
-        out, _ = self.run_tt("20:00", "rm", "3", "-y")   # 3rd newest = 12-10 09:00
-        self.assertIn("メール確認", out)
-        out, _ = self.run_tt("20:00", "ls")
-        self.assertNotIn("メール確認", out)
+        out, _ = self.run_tt("20:00", "rm", "-y")
+        self.assertIn("removed", out)
         out, _ = self.run_tt("20:00", "rm")              # no input -> keep
         self.assertIn("kept", out)
 
-    def test_rm_out_of_range(self):
-        self.seed()
-        self.run_tt("20:00", "rm", "9", "-y", code=1)
+    def test_rm_empty_log(self):
+        self.run_tt("20:00", "rm", "-y", code=1)
 
     def write_config(self, text):
         with open(os.path.join(self.d.name, "ttrc"), "w", encoding="utf-8") as f:
