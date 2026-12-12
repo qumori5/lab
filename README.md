@@ -32,7 +32,7 @@ Requires Python 3.8+.
 | `tt` | status |
 | `tt ls [words]` | list / search. last line is the summary of **all** matches |
 | `tt stats [words]` | count and total time per day / week / month / name |
-| `tt rm [N]` | delete the Nth newest task (default: latest, counted from the newest). asks first, `-y` skips |
+| `tt rm` | delete the latest task. asks first, `-y` skips |
 | `tt watch [--goal 25m]` | keep a big elapsed time and a progress bar on screen (refreshed every second; `q`, `Esc` or `Ctrl-C` quits). bar is full at `--goal` (default 60m), turns yellow at 80% and red when over |
 | `tt edit` | open the log in `$EDITOR` |
 | `tt -h` | help (`tt -h jp` for Japanese) |
@@ -44,7 +44,7 @@ Requires Python 3.8+.
 ```
 tt off --at 17:30            # forgot to stop; end at 17:30
 tt メール返信 --at 14:00      # forgot to start; began at 14:00
-tt rm                         # delete the latest task (tt rm 3 = third newest, as in ls)
+tt rm                         # delete the latest task
 tt edit                       # anything else: it is a plain text file
 ```
 

@@ -142,18 +142,15 @@ class TestTT(unittest.TestCase):
         out, _ = self.run_tt("20:00", "ls")
         self.assertIn("-- 3 tasks", out)
 
-    def test_rm_nth_with_yes_and_eof_keeps(self):
+    def test_rm_yes_and_eof_keeps(self):
         self.seed()
-        out, _ = self.run_tt("20:00", "rm", "3", "-y")   # 3rd newest = 12-10 09:00
-        self.assertIn("メール確認", out)
-        out, _ = self.run_tt("20:00", "ls")
-        self.assertNotIn("メール確認", out)
+        out, _ = self.run_tt("20:00", "rm", "-y")
+        self.assertIn("removed", out)
         out, _ = self.run_tt("20:00", "rm")              # no input -> keep
         self.assertIn("kept", out)
 
-    def test_rm_out_of_range(self):
-        self.seed()
-        self.run_tt("20:00", "rm", "9", "-y", code=1)
+    def test_rm_empty_log(self):
+        self.run_tt("20:00", "rm", "-y", code=1)
 
     def write_config(self, text):
         with open(os.path.join(self.d.name, "ttrc"), "w", encoding="utf-8") as f:
